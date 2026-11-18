@@ -1,38 +1,229 @@
-"""World facade (S0 stub: a still body in silence and darkness)."""
+"""World facade: body + environment + skin + proprioception (+ sound, vision and birth later).
+
+``step(cmd)`` integrates the body with ``substeps`` semi-implicit Euler substeps. Soft walls and
+skin are penalty springs; rigid surfaces are constraints (projection plus inelastic velocity).
+Observations carry touch at the current state and proprioception from ``delay_steps`` earlier.
+"""
 from __future__ import annotations
+
+from collections import deque
+from typing import Any, Mapping
 
 import numpy as np
 
 from ..config import Stage0Config
-from ..seeds import SeedTree
-from ..types import (AUDIO_FRAME, N_PROPRIO, N_TOUCH, VISUAL_SHAPE, MotorCommand, Observation,
-                     ReflexWiring, Truth)
+from ..seeds import SeedTree, rng_state, set_rng_state
+from ..types import (AUDIO_FRAME, N_JOINTS, N_PROPRIO, N_TOUCH, VISUAL_SHAPE, MotorCommand,
+                     Observation, ReflexWiring, Truth)
+from .body import SAMPLE_FRAC, SAMPLE_LIMB, SAMPLE_PART, SAMPLE_SEG, Body
+from .contacts import SEG_LIMB, SEG_PART, Skin, segment_segment
+from .womb import make_environment
 
 
 class World:
     def __init__(self, cfg: Stage0Config, seeds: SeedTree):
         self.cfg = cfg
-        rng = seeds.child("layout")
-        self._perm = rng.permutation(N_TOUCH)
-        self._region = np.repeat(np.arange(6), 8)[self._perm]
+        P = cfg.params
+        self.body = Body(P["body"])
+        self.env = make_environment(cfg.environment, P)
+        self.skin = Skin(P["skin"], self.body.head_r, self.body.midline_x, self.body.limb_radius)
+        self.dt = cfg.dt_ms / 1000.0
+        self.substeps = int(P["world"]["substeps"])
+        self.settle_steps = int(P["world"]["settle_steps"])
+        self.self_contact = cfg.self_contact
+        self.self_k = float(P["skin"]["self_k"])
+        self.self_c = float(P["skin"]["self_c"])
+        self.touch_threshold = float(P["skin"]["threshold"])
+        self.friction_eps = float(P["world"]["friction_eps"])
+        ok = np.argwhere(np.triu(self.skin.allowed))
+        self._pair_i, self._pair_j = ok[:, 0], ok[:, 1]
+        self._rng_layout = seeds.child("layout")
+        self._rng_noise = seeds.child("proprio_noise")
+        self._rng_events = seeds.child("events")
+        self.perm = self._rng_layout.permutation(N_TOUCH)     # channel i <- receptor perm[i]
+        self.receptor_region = self.skin.region[self.perm]
+        pp = P["proprio"]
+        self.noise_sd = float(pp["noise_sd"])
+        self.vel_scale = float(pp["velocity_scale"])
+        self.delay = int(pp["delay_steps"])
+        self.pair_offset = 0
+        if cfg.pairing_shuffle:
+            lo, hi = pp["pairing_shuffle_offset"]
+            self.pair_offset = int(self._rng_layout.integers(int(lo), int(hi) + 1))
         self.t = 0
+        self.ext_torque = np.zeros(N_JOINTS)
+        self._last_torque = np.zeros(N_JOINTS)
+        self._proprio_hist: deque[np.ndarray] = deque(maxlen=self.delay + self.pair_offset + 1)
+        self._last_pressure = np.zeros((3, N_TOUCH))
+
+    # proprioception -------------------------------------------------------------------
+    def _true_proprio(self) -> np.ndarray:
+        b = self.body
+        ang = 2.0 * (b.q - b.lo) / (b.hi - b.lo) - 1.0
+        vel = np.clip(b.v / self.vel_scale, -1.0, 1.0)
+        return np.concatenate([ang, vel])
+
+    def _emit_proprio(self) -> np.ndarray:
+        clean = self._proprio_hist[0]
+        return np.clip(clean + self._rng_noise.normal(0.0, self.noise_sd, N_PROPRIO), -1.0, 1.0)
+
+    # physics --------------------------------------------------------------------------
+    def _substep(self, tau_cmd: np.ndarray, h: float) -> None:
+        b, env = self.body, self.env
+        E, T = b.kinematics()
+        A, B = b.segments(E, T)
+        pts_l, F_l, limb_l, part_l = [], [], [], []
+        gp, gF, gl, gpart = b.gravity_points(E, T, env.gravity)
+        pts_l.append(gp); F_l.append(gF); limb_l.append(gl); part_l.append(gpart)
+        if env.has_wall and env.soft:
+            sp = A[SAMPLE_SEG] + SAMPLE_FRAC[:, None] * (B[SAMPLE_SEG] - A[SAMPLE_SEG])
+            depth, normal = env.depth(sp, b.seg_radius[SAMPLE_SEG])
+            hit = depth > 0
+            if hit.any():
+                p, n, d = sp[hit], normal[hit], depth[hit]
+                vn = np.sum(b.point_velocity(p, SAMPLE_LIMB[hit], SAMPLE_PART[hit], E) * n, axis=1)
+                mag = np.maximum(env.k * d - env.c * vn, 0.0)
+                pts_l.append(p); F_l.append(mag[:, None] * n)
+                limb_l.append(SAMPLE_LIMB[hit]); part_l.append(SAMPLE_PART[hit])
+        if self.self_contact:
+            i, j = self._pair_i, self._pair_j
+            Ci, Cj, dist = segment_segment(A[i], B[i], A[j], B[j])
+            over = b.seg_radius[i] + b.seg_radius[j] - dist
+            hit = over > 0
+            if hit.any():
+                i, j, Ci, Cj, dist, over = i[hit], j[hit], Ci[hit], Cj[hit], dist[hit], over[hit]
+                n = (Ci - Cj) / np.maximum(dist, 1e-9)[:, None]
+                n[dist < 1e-9] = (1.0, 0.0)
+                vi = np.zeros_like(Ci)
+                vj = np.zeros_like(Cj)
+                li, lj = SEG_LIMB[i], SEG_LIMB[j]
+                mi, mj = li >= 0, lj >= 0
+                if mi.any():
+                    vi[mi] = b.point_velocity(Ci[mi], li[mi], SEG_PART[i][mi], E)
+                if mj.any():
+                    vj[mj] = b.point_velocity(Cj[mj], lj[mj], SEG_PART[j][mj], E)
+                vn = np.sum((vi - vj) * n, axis=1)
+                F = np.maximum(self.self_k * over - self.self_c * vn, 0.0)[:, None] * n
+                if mi.any():
+                    pts_l.append(Ci[mi]); F_l.append(F[mi]); limb_l.append(li[mi]); part_l.append(SEG_PART[i][mi])
+                if mj.any():
+                    pts_l.append(Cj[mj]); F_l.append(-F[mj]); limb_l.append(lj[mj]); part_l.append(SEG_PART[j][mj])
+        tau_contact = b.torques(np.concatenate(pts_l), np.concatenate(F_l),
+                                np.concatenate(limb_l), np.concatenate(part_l), E)
+        tau = (tau_cmd + self.ext_torque + tau_contact - b.stiffness * (b.q - b.rest)
+               - (b.joint_damping + env.damping) * b.v)
+        v_free = b.v + h * tau / b.inertia
+        if env.support_friction > 0:
+            # smooth Coulomb friction against the support, integrated implicitly (stable)
+            c_f = env.support_friction * b.mass_moment / np.sqrt(b.v ** 2 + self.friction_eps ** 2)
+            v_free = v_free / (1.0 + h * c_f / b.inertia)
+        b.v = v_free
+        b.q = b.q + h * b.v
+        b.clamp_limits()
+        if env.has_wall and not env.soft:
+            self._project_rigid()
+
+    def _project_rigid(self) -> None:
+        b, env = self.body, self.env
+        E, T = b.kinematics()
+        A, B = b.segments(E, T)
+        sp = A[SAMPLE_SEG] + SAMPLE_FRAC[:, None] * (B[SAMPLE_SEG] - A[SAMPLE_SEG])
+        depth, normal = env.depth(sp, b.seg_radius[SAMPLE_SEG])
+        if not np.any(depth > 0):
+            return
+        for limb in range(4):
+            idx = np.flatnonzero((SAMPLE_LIMB == limb) & (depth > 0))
+            if idx.size == 0:
+                continue
+            k = idx[np.argmax(depth[idx])]
+            g = b.joint_gradient(sp[k:k + 1], SAMPLE_LIMB[k:k + 1], SAMPLE_PART[k:k + 1], E, normal[k:k + 1])[0]
+            gg = float(g @ g)
+            if gg < 1e-12:
+                continue
+            js = slice(2 * limb, 2 * limb + 2)
+            b.q[js] += g * depth[k] / gg
+            vn = float(g @ b.v[js])
+            if vn < 0:
+                b.v[js] -= g * vn / gg
+        b.clamp_limits()
+
+    # sensing ----------------------------------------------------------------------------
+    def _pressures(self) -> np.ndarray:
+        """(3, 48) pressure by source (wall, self, external), body order."""
+        b, env = self.body, self.env
+        E, T = b.kinematics()
+        A, B = b.segments(E, T)
+        pos = self.skin.positions(A, B)
+        out = np.zeros((3, N_TOUCH))
+        if env.has_wall:
+            depth, _ = env.depth(pos, self.skin.rho)
+            out[0] = env.pressure(depth)
+        if self.self_contact:
+            out[1] = self.skin.self_pressure(pos, A, B, b.seg_radius)
+        return np.where(out >= self.touch_threshold, out, 0.0)
 
     def _emit(self) -> tuple[Observation, Truth]:
-        obs = Observation(self.t, np.zeros(N_TOUCH), np.zeros(N_PROPRIO), np.zeros(AUDIO_FRAME),
+        pressure = self._pressures()
+        self._last_pressure = pressure
+        total = np.clip(pressure.max(axis=0), 0.0, 1.0)
+        source = np.where(total > 0, pressure.argmax(axis=0) + 1, 0)
+        obs = Observation(self.t, total[self.perm], self._emit_proprio(), np.zeros(AUDIO_FRAME),
                           np.zeros(VISUAL_SHAPE))
-        truth = Truth(self._region.copy(), np.zeros(N_TOUCH, np.int64))
+        truth = Truth(self.receptor_region.copy(), source[self.perm].astype(np.int64),
+                      extra={"q": self.body.q.copy(), "v": self.body.v.copy(),
+                             "torque": self._last_torque.copy()})
         return obs, truth
 
+    # public API ---------------------------------------------------------------------------
     def reset(self) -> tuple[Observation, Truth]:
         self.t = 0
+        self.body.q = self.body.rest.copy()
+        self.body.v = np.zeros(N_JOINTS)
+        h = self.dt / self.substeps
+        for _ in range(self.settle_steps):
+            for _ in range(self.substeps):
+                self._substep(np.zeros(N_JOINTS), h)
+        self._proprio_hist.clear()
+        p0 = self._true_proprio()
+        for _ in range(self._proprio_hist.maxlen):
+            self._proprio_hist.append(p0)
         return self._emit()
 
     def step(self, cmd: MotorCommand) -> tuple[Observation, Truth]:
+        torque = np.asarray(cmd.torque, float)
+        self._last_torque = torque.copy()
+        h = self.dt / self.substeps
+        tau_cmd = torque * self.body.tau_max
+        for _ in range(self.substeps):
+            self._substep(tau_cmd, h)
         self.t += 1
+        self._proprio_hist.append(self._true_proprio())
         return self._emit()
 
-    def apply_intervention(self, spec) -> None:
-        raise NotImplementedError
+    def sense(self) -> tuple[Observation, Truth]:
+        """Observation and truth of the current state, without advancing time."""
+        return self._emit()
+
+    def apply_intervention(self, spec: Mapping[str, Any]) -> None:
+        raise NotImplementedError("interventions arrive in S5")
 
     def wiring(self) -> ReflexWiring:
-        return ReflexWiring(cheek=np.zeros(N_TOUCH, bool))
+        return ReflexWiring(cheek=self.skin.cheek[self.perm].copy())
+
+    # snapshots (for probes and intervention sessions) ---------------------------------
+    def state_dict(self) -> dict[str, Any]:
+        return {"t": self.t, "q": self.body.q.copy(), "v": self.body.v.copy(),
+                "ext_torque": self.ext_torque.copy(), "last_torque": self._last_torque.copy(),
+                "proprio_hist": [p.copy() for p in self._proprio_hist],
+                "rng_noise": rng_state(self._rng_noise), "rng_events": rng_state(self._rng_events)}
+
+    def load_state_dict(self, s: Mapping[str, Any]) -> None:
+        self.t = int(s["t"])
+        self.body.q = np.array(s["q"], float)
+        self.body.v = np.array(s["v"], float)
+        self.ext_torque = np.array(s["ext_torque"], float)
+        self._last_torque = np.array(s["last_torque"], float)
+        self._proprio_hist.clear()
+        self._proprio_hist.extend(np.array(p, float) for p in s["proprio_hist"])
+        set_rng_state(self._rng_noise, s["rng_noise"])
+        set_rng_state(self._rng_events, s["rng_events"])

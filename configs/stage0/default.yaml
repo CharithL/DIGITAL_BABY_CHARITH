@@ -37,3 +37,90 @@ params:
     chunk_steps: 1000
   probes:
     every: 0
+
+  # ---- S1: world, body, environments, skin, proprioception -------------------------------
+  world:
+    substeps: 4
+    settle_steps: 150          # zero-torque settling at reset (not experience)
+    friction_eps: 0.05         # rad/s: smoothing of Coulomb friction on a support
+  body:
+    midline_x: 16.0
+    torso: {bottom_y: 12.6, top_y: 18.6, radius: 1.6}
+    head: {center_y: 21.4, radius: 2.0}
+    shoulder: {dx: 1.9, y: 18.2}
+    hip: {dx: 1.1, y: 12.6}
+    arm: {lengths: [3.0, 3.2], radius: 0.55, masses: [0.05, 0.04]}
+    leg: {lengths: [3.5, 3.7], radius: 0.65, masses: [0.07, 0.05]}
+    limits:
+      shoulder: [-2.2, 2.3]
+      elbow: [0.0, 2.7]
+      hip: [-2.3, 1.2]
+      knee: [0.0, 2.6]
+    rest: {shoulder: 0.0, elbow: 2.3, hip: -0.6, knee: 1.8}   # flexed, fetal posture
+    inertia: {root: 0.05, distal: 0.02}
+    stiffness: {root: 0.3, distal: 0.2}       # passive tone towards the rest posture
+    joint_damping: {root: 0.05, distal: 0.03}
+    torque_max: {root: 3.0, distal: 1.5}      # torque at |command| = 1
+  # The planar body is seen from the front, so the bed is the plane itself: full gravity (4.0)
+  # acts normal to it and presses the body onto a flat rigid support, open above.
+  # support_friction = friction coefficient (0.5) x normal gravity. In fluid, in-plane gravity
+  # is weak (buoyancy-like) and there is no support.
+  environments:
+    womb:       {wall: ellipse, soft: true,  gravity: 0.15, support_friction: 0.0, damping: {root: 0.25, distal: 0.12}}
+    womb_rigid: {wall: ellipse, soft: false, gravity: 0.15, support_friction: 0.0, damping: {root: 0.25, distal: 0.12}}
+    bed:        {wall: none,    soft: false, gravity: 0.0,  support_friction: 2.0, damping: {root: 0.02, distal: 0.01}}
+    open:       {wall: none,    soft: false, gravity: 0.15, support_friction: 0.0, damping: {root: 0.25, distal: 0.12}}
+  wall:
+    ellipse: {center: [16.0, 15.5], axes: [6.0, 8.8]}   # rest posture clears it by ~0.37
+    soft_k: 6.0               # penalty stiffness of the soft wall
+    soft_c: 0.3
+    full_depth: 0.5           # soft-wall penetration giving pressure 1
+    rigid_tolerance: 0.02
+  skin:
+    head_angles_deg: [-30, -55, 210, 235, 10, 170, 55, 125, 90, 270]
+    cheek_angles_deg: [-30, -55, 210, 235]
+    head_rho: 0.35
+    torso_points: [[-1.0, 13.6], [1.0, 13.6], [-1.0, 15.6], [1.0, 15.6], [-1.0, 17.6], [1.0, 17.6]]
+    torso_rho: 0.6
+    arm_upper: [0.3, 0.6, 0.9]
+    arm_lower: [0.2, 0.45, 0.65, 0.8, 0.9, 1.0]
+    leg_upper: [0.3, 0.6, 0.9]
+    leg_lower: [0.35, 0.7, 0.88, 1.0]
+    self_k: 5.0               # skin-on-skin penalty stiffness
+    self_c: 0.2
+    self_full_depth: 0.4
+    threshold: 0.05           # receptor threshold: weaker pressure reads as no touch
+  proprio:
+    noise_sd: 0.01
+    velocity_scale: 4.0       # rad/s mapped to 1
+    delay_steps: 1
+    pairing_shuffle_offset: [1000, 3000]   # steps; drawn once per run
+
+  # ---- S2: clock and motor generator ------------------------------------------------------
+  clock:
+    shares: {active_sleep: 0.60, quiet_rest: 0.25, wake_like: 0.15}   # an assumption
+    mean_steps: {quiet_rest: 250, wake_like: 150}   # active-sleep mean is derived from the shares
+    duration_shape: 8.0       # gamma shape of episode durations
+    gestational_weeks: [24, 40]   # reporting convention only
+  motor:
+    muscle_start: 0.3         # torque scale at age 0 when weak_early_muscle is on
+    twitch:
+      rate: {active_sleep: 0.06, quiet_rest: 0.003, wake_like: 0.0}   # onset probability per step
+      amplitude:
+        active_sleep: [0.4, 1.0]
+        quiet_rest: [0.1, 0.3]
+        wake_like: [0.0, 0.0]
+      duration_probs: [0.4, 0.4, 0.2]   # 1, 2, 3 steps
+      joint_refractory: [8, 20]
+      global_gap: [2, 5]
+      bout_rate: 0.004        # coordinated bouts, active sleep only
+      bout_size: [2, 4]
+    wake:
+      amplitude: 0.35
+      tau_steps: 8
+      shared_fraction: 0.6    # share of each joint's drive common to its limb
+      episode_steps: 40
+      pause_steps: 20
+    continuous:               # twitches=False: matched-budget substitute
+      pace: 0.1               # share of the owed budget paid each step
+      tau_steps: 10

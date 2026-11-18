@@ -1,0 +1,39 @@
+# Stage 0 defaults: every flag of Stage0Config (guide Appendix A) plus all numeric parameters.
+# This file is the single source of parameter defaults. Overrides may only change keys that exist.
+total_steps: 50000
+dt_ms: 20
+environment: womb
+self_contact: true
+twitches: true
+weak_early_muscle: true
+body_map: true
+homeostasis: true
+three_factor: true
+surprise_modulation: false
+forward_model: true
+efference_copy: true
+efference_shuffle: false
+temporal_memory: delays
+attribution: true
+lateral_dynamics: true
+inhibition_maturation: true
+gain_schedule: true
+plasticity_schedule: true
+waves: true
+wave_structure: real
+wave_direction_bias: false
+visual_plasticity: true
+audition: true
+prenatal_filter: waveform
+heartbeat: true
+caregiver_exposure: true
+speech_source: synthetic
+pairing_shuffle: false
+replay: false
+consolidation: true
+
+params:
+  log:
+    chunk_steps: 1000
+  probes:
+    every: 0

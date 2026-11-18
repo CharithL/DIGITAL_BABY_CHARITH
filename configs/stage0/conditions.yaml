@@ -1,0 +1,44 @@
+# Stage 0 condition sets: FULL plus one condition per row of guide Appendix A.
+# Thresholds and schedules are fitted on calibration seeds and judged on held-out seeds.
+seeds:
+  calibration: [101, 102, 103]
+  heldout: [1, 2, 3, 4, 5]
+
+conditions:
+  FULL: {}
+  env_bed: {environment: bed}
+  env_open: {environment: open}
+  env_womb_rigid: {environment: womb_rigid}
+  no_self_contact: {self_contact: false}
+  no_twitches: {twitches: false}
+  no_weak_early_muscle: {weak_early_muscle: false}
+  pairing_shuffle: {pairing_shuffle: true}
+  no_homeostasis: {homeostasis: false}
+  no_three_factor: {three_factor: false}
+  surprise_modulation: {surprise_modulation: true}
+  no_efference_copy: {efference_copy: false}
+  efference_shuffle: {efference_shuffle: true}
+  reservoir: {temporal_memory: reservoir}
+  no_lateral_dynamics: {lateral_dynamics: false}
+  no_inhibition_maturation: {inhibition_maturation: false}
+  no_gain_schedule: {gain_schedule: false}
+  no_plasticity_schedule: {plasticity_schedule: false}
+  no_waves: {waves: false}
+  wave_noise: {wave_structure: noise}
+  wave_spatial_shuffle: {wave_structure: spatial_shuffle}
+  wave_temporal_shuffle: {wave_structure: temporal_shuffle}
+  no_visual_plasticity: {visual_plasticity: false}
+  filter_envelope: {prenatal_filter: envelope}
+  filter_none: {prenatal_filter: none}
+  no_heartbeat: {heartbeat: false}
+  no_caregiver: {caregiver_exposure: false}
+  replay: {replay: true}
+  no_consolidation: {consolidation: false}
+  # Module switches: not ablations; they make some metrics undefined.
+  module_off_body_map: {body_map: false}
+  module_off_forward_model: {forward_model: false}
+  module_off_attribution: {attribution: false}
+  module_off_audition: {audition: false}
+
+groups:
+  s35: [FULL, env_womb_rigid, env_bed, env_open, no_twitches, pairing_shuffle, no_weak_early_muscle]

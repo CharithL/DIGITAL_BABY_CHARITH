@@ -11,6 +11,7 @@ import json
 
 import _bootstrap  # noqa: F401  (threads + path)
 from charith.baby.stage0.config import load_config
+from charith.baby.stage0.provenance import git_state
 from charith.baby.stage0.run import run_stage0
 
 
@@ -27,7 +28,7 @@ def main(argv: list[str] | None = None) -> dict:
     cfg = load_config(args.config, condition=args.condition, overrides=overrides)
     run_id = args.run_id or f"{args.condition}_seed{args.seed}_{cfg.total_steps}"
     result = run_stage0(cfg, seed=args.seed, out_dir=f"{args.out}/{run_id}",
-                        condition=args.condition)
+                        condition=args.condition, meta=git_state())
     print(json.dumps(result, indent=1, default=str))
     return result
 

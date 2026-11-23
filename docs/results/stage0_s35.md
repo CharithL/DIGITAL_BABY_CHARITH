@@ -2,7 +2,8 @@
 
 - **Part 1.** Baseline (held-out grid of 2026-11-18): S3 fails.
 - **Part 2.** S1 revision: realistic womb contact, fitted on calibration seeds and frozen.
-- **Part 3.** S3 revision and the held-out re-run (added when it is done).
+- **Part 3.** S3 revision and the held-out re-run: S3 still fails under the declared rules (a
+  negative result); S4 and S5 meet their bars; the orienting check fails.
 
 ## Part 1. Baseline (held-out grid of 2026-11-18): S3 fails
 
@@ -166,15 +167,19 @@ Attribution (sealed 4,000-step intervention session at the end of each run):
 
 ### Provenance and reproduction
 
-- **Reproduced exactly.** Rerunning FULL and env_bed for seed 1 from this commit with the command
-  above gives byte-identical `metrics.json`, `events.jsonl`, step logs, `final_maps.npz` and
-  `session.npz`, provided the numerical stack matches the original: Python 3.11.9, numpy 1.26.4,
-  scipy 1.16.3, single-threaded BLAS. With numpy 2.4.6 the step logs (float32) and events are
-  still identical, but end-of-run session values differ by up to 4e-12. This commit sets the S7
-  flags off by default (`waves`, `visual_plasticity`), which changes the FULL digest to
-  `710f05d877d5` and no output: a FULL seed-1 run with the new defaults is byte-identical
-  again. Adding `"waves": true, "visual_plasticity": true` to `--set` restores the original
-  digest `f9430d0f7672`.
+- **Reproduced exactly.** Rerunning FULL and env_bed for seed 1 from the baseline commit
+  `f46ed6d` with the command above gives byte-identical `metrics.json`, `events.jsonl`, step
+  logs, `final_maps.npz` and `session.npz`, provided the numerical stack matches the original:
+  Python 3.11.9, numpy 1.26.4, scipy 1.16.3, single-threaded BLAS. With numpy 2.4.6 the step logs
+  (float32) and events are still identical, but end-of-run session values differ by up to 4e-12.
+- **Digests.** `f46ed6d` sets the S7 flags off by default (`waves`, `visual_plasticity`). That
+  changes the FULL digest to `710f05d877d5` and no output: a FULL seed-1 run with those defaults
+  is byte-identical again. Adding `"waves": true, "visual_plasticity": true` to `--set` restores
+  the original digest `f9430d0f7672`.
+- **Later commits change the defaults.** They move to the continuous contact model, split maps,
+  gating and the protomap, so the baseline is reproduced by checking out `f46ed6d`, not by flags
+  on later commits. `contact_model: collision` alone reproduces the S1 world exactly: all 171
+  baseline metrics of FULL seed 1 with the S3 learner as it then was (Part 2).
 - **The grid ran from an uncommitted tree.** S3–S7 were untracked, and three S7 modules were
   edited while the grid ran (19:22–19:23). The byte-identical reproduction shows those edits did
   not reach it.
@@ -256,3 +261,280 @@ correlation of pressure changes is 17× the across-region one (target ≥ 2×).
 body parts than touch in bed or open (17× against 3.6–3.7×), as Yamada et al. 2016 found for
 their fetal model. Outside the womb, touch without the torso stays as rare as in the S1 world
 (2.4–2.9% of steps).
+
+## Part 3. S3 revision and the held-out re-run
+
+### What changed since the baseline
+
+Every change was declared in the change log before the runs that judge it.
+
+- **World (Part 2; entries 17–25).** The continuous contact model, fitted on calibration seeds and
+  frozen.
+- **Body map (entry 26).** A touch map on the 48 touch channels and a position map on the 16
+  proprioceptive channels (`body_map_input: split`; `joint` keeps the S3 map). Touch learning
+  is gated by centred touch activity, i.e. some receptor more than 0.05 from its running mean.
+  The probe presses each region with the run's own median patch size and pressure, on top of
+  the receptors' running-mean pressure. The joint map holds posture at its running mean and is
+  also scored on its touch weights alone.
+- **Protomap (entry 26).** `touch_protomap` (part of FULL) runs a 5,000-step early active-sleep
+  phase of spontaneous skin waves before movement starts. The waves come from receptor positions
+  in an extended reference posture only, never segment or region ids (proved by
+  `test_wave_generator_gets_no_segment_or_region_ids`). The state at the end of that phase is the
+  waves-only map.
+- **Body-map calibration (entries 27–28).** No setting beat the waves-only map on calibration
+  seeds, so the guide defaults were kept: `eta0` 0.05, λ 4, `radius` [3.0, 0.7].
+- **S4 (entry 29).** Gains per modality and horizon. The bar is the touch-only gain at
+  self-generated contact onsets, i.e. onsets with a motor command in the last 3 steps, since the
+  drifting wall now makes onsets of its own.
+- **S5 (entries 29–31).**
+  - The likelihood refit is dropped. Thresholds are refit on calibration sessions with equal
+    self and external events, and tau_E is never below 0: tau_E 8.39, s_E 11.19, tau_R 5.52,
+    s_R 1.00.
+  - External, mixed and cheek touches use the run's own self-touch pressure, patch size and
+    duration.
+  - A self contact needs a recent motor command; wall-drift contacts are reported apart.
+  - ECE is stated at a 50% base rate, and AUC is reported per intervention type.
+- **Provenance (review section 5).** Configs are resolved once at launch into `grid.json`, and
+  workers read only that. Every run carries the commit and a dirty flag; dirty launches are
+  refused.
+
+### What ran
+
+`runs/s35r`: `python scripts/stage0_ablation.py --group s35r --seeds heldout --steps 50000 --out runs/s35r --config configs/stage0/attribution_balanced.yaml`.
+That is 14 conditions × held-out seeds 1–5 = 70 runs, from commit `776487d` (clean), with
+numpy 1.26.4. Tables come from `python scripts/stage0_s35r_report.py --out runs/s35r`.
+
+### Verdict
+
+| Bar (held-out seeds 1–5; ≥ 4 of 5 seeds and on the mean) | Result | |
+|---|---|---|
+| **S3**: the touch map beats the shuffled-label null | 4/5, mean 0.034 vs 0.000 | met |
+| **S3**: with `touch_protomap` on, it also beats the waves-only map | 0/5, mean 0.034 vs 0.103 | **not met: S3 fails** |
+| **S4**: touch-only gain at self-generated contact onsets, horizon 1 | 5/5, +0.5% (proprio +7.0%); 0/5 with `efference_copy=False` and with `efference_shuffle` | met, small |
+| **S5**: motor-evidence AUC, self vs external (balanced) | 5/5 above chance, mean 0.693; `efference_copy=False` 0.500, `efference_shuffle` 0.532 | met |
+| **Orienting** (guide: the difference must disappear without the efference copy) | gap −0.048, and −0.054 without the efference copy | **failed** |
+
+**S3 fails under the declared protocol, and is reported as a negative result.** Nothing was
+tuned after the held-out runs.
+
+**What did change.** For the first time a body map shows above-null selectivity: the
+continuous womb's touch map beats its null in 4 of 5 seeds, against 0 of 50 baseline runs. By
+margin over each run's own null, the continuous womb beats bed (both gravities), open and the S1
+collision world in 5 of 5 seeds.
+
+**What failed.** Womb experience after the wave phase did not raise selectivity above the
+waves-only map. In the declared analysis this comparison is weak, though:
+
+- **The probe confounds region with stimulus strength.** It presses each region with that
+  region's own median pressure and patch, so stimulus strength differs by region.
+- **That inflates nulls.** Strength alone can then make units look selective; the waves-only
+  map's margin over its own null averages −0.010.
+
+A post-hoc sensitivity analysis with one run-wide pressure and patch reverses that comparison
+(5/5), but also shows that the waves add nothing. It is not a pass rule (change log 32). The
+decision on the probe is left open below.
+
+### S3: the body map
+
+Declared probe: each region pressed with its own median patch size and pressure from the run, on
+top of the running-mean background; 100 label shuffles. "Waves-only map" is the state at the end
+of the wave phase, probed at the end of the run with the same stimuli.
+
+| Condition | Single-part fraction, seeds | Null 95th pct. (mean) | Beats null | Waves-only map | Beats waves-only | Units winning on touch steps (≥ 1%) | S3 pass |
+|---|---|---|---|---|---|---|---|
+| FULL | 0.016, 0.047, 0.047, 0.000, 0.062 | 0.000 | 4/5 (mean 0.034 vs 0.000) | 0.047, 0.094, 0.078, 0.078, 0.219 | 0/5 (mean 0.034 vs 0.103) | 64.0 (64.0) | fail |
+| no_touch_protomap | 0.016, 0.000, 0.000, 0.016, 0.031 | 0.003 | 3/5 (mean 0.013 vs 0.003) | — | — | 64.0 (64.0) | fail |
+| body_map_joint | 0.000, 0.000, 0.047, 0.000, 0.000 | 0.000 | 1/5 (mean 0.009 vs 0.000) | 0.062, 0.297, 0.141, 0.062, 0.250 | 0/5 (mean 0.009 vs 0.163) | 64.0 (64.0) | fail |
+| contact_collision | 0.000, 0.000, 0.047, 0.000, 0.062 | 0.145 | 0/5 (mean 0.022 vs 0.145) | 0.000, 0.000, 0.000, 0.000, 0.000 | 2/5 (mean 0.022 vs 0.000) | 64.0 (40.2) | fail |
+| env_womb_rigid | 0.000, 0.000, 0.000, 0.000, 0.000 | 1.000 | 0/5 (mean 0.000 vs 1.000) | 1.000, 1.000, 1.000, 1.000, 1.000 | 0/5 (mean 0.000 vs 1.000) | 64.0 (63.8) | fail |
+| env_bed | 0.203, 0.234, 0.047, 0.250, 0.156 | 0.560 | 0/5 (mean 0.178 vs 0.560) | 0.000, 0.016, 0.000, 0.000, 0.297 | 4/5 (mean 0.178 vs 0.062) | 64.0 (64.0) | fail |
+| env_bed_g25 | 0.156, 0.625, 0.359, 0.188, 0.203 | 0.738 | 0/5 (mean 0.306 vs 0.738) | 0.062, 0.141, 0.156, 0.016, 0.359 | 4/5 (mean 0.306 vs 0.147) | 64.0 (64.0) | fail |
+| env_open | 0.172, 0.109, 0.000, 0.203, 0.188 | 0.182 | 1/5 (mean 0.134 vs 0.182) | 0.000, 0.094, 0.125, 0.000, 0.250 | 3/5 (mean 0.134 vs 0.094) | 64.0 (39.0) | fail |
+| no_twitches | 0.000, 0.047, 0.000, 0.031, 0.031 | 0.000 | 3/5 (mean 0.022 vs 0.000) | 0.047, 0.047, 0.047, 0.078, 0.250 | 0/5 (mean 0.022 vs 0.094) | 64.0 (64.0) | fail |
+| no_weak_early_muscle | 0.016, 0.000, 0.031, 0.016, 0.031 | 0.003 | 3/5 (mean 0.019 vs 0.003) | 0.031, 0.094, 0.078, 0.062, 0.391 | 0/5 (mean 0.019 vs 0.131) | 64.0 (64.0) | fail |
+| pairing_shuffle_joint | 0.016, 0.000, 0.047, 0.031, 0.016 | 0.000 | 4/5 (mean 0.022 vs 0.000) | 0.062, 0.297, 0.141, 0.062, 0.250 | 0/5 (mean 0.022 vs 0.163) | 64.0 (64.0) | fail |
+
+Joint map scored on its touch weights alone: 0.000, 0.000, 0.047, 0.000, 0.031; null 95th pct. mean 0.003; beats null 2/5.
+
+**Homeostasis and the gate.**
+
+- **Units winning on touch steps.** In every continuous-womb run all 64 units won on touch steps,
+  and all 64 on at least 1% of them. In the S1 collision womb and in open, all 64 won at least
+  once, but only 37–41 on at least 1%.
+- **The gate barely gates in the continuous womb.** It was open on 99.5% of the 50,000 womb steps,
+  because the drifting back rarely sits at its running mean, and on about 54% of wave-phase steps.
+- **Elsewhere it is mostly shut.** It was open on 25.6% of bed steps, 3.2% in the collision womb
+  and 2.4% in open.
+
+**Paired comparisons:**
+
+Each run's probe is matched to its own contact statistics, so its null differs between environments; the comparable quantity is the margin over the run's own null (single-part fraction minus null 95th percentile). Raw fractions are shown for completeness.
+
+| Comparison | Margin: A wins (paired seeds) | Mean margin A | Mean margin B | A beats B on margin | Raw: A wins | Raw means A / B |
+|---|---|---|---|---|---|---|
+| womb vs bed (gravity 4.0) | 5/5 | +0.034 | -0.382 | yes | 0/5 | 0.034 / 0.178 |
+| womb vs bed (gravity 2.5) | 5/5 | +0.034 | -0.432 | yes | 0/5 | 0.034 / 0.306 |
+| womb vs open | 5/5 | +0.034 | -0.047 | yes | 1/5 | 0.034 / 0.134 |
+| soft womb vs rigid womb | 5/5 | +0.034 | -1.000 | yes | 4/5 | 0.034 / 0.000 |
+| continuous contact vs collision (S1 world) | 5/5 | +0.034 | -0.123 | yes | 2/5 | 0.034 / 0.022 |
+| protomap on vs off | 3/5 | +0.034 | +0.009 | no | 3/5 | 0.034 / 0.013 |
+| split maps vs joint map | 3/5 | +0.034 | +0.009 | no | 3/5 | 0.034 / 0.009 |
+| twitches vs matched continuous movement | 3/5 | +0.034 | +0.022 | no | 3/5 | 0.034 / 0.022 |
+| weak early muscle vs strong | 3/5 | +0.034 | +0.015 | no | 3/5 | 0.034 / 0.019 |
+| touch-position pairing vs shuffled (joint map) | 0/5 | +0.009 | +0.022 | no | 0/5 | 0.009 / 0.022 |
+
+How to read the comparisons:
+
+- **Rigid womb.** Its probe is uninformative: binary rigid contact makes the matched pressure
+  0.995 for five regions and 0.075 for the head, and its null is 1.000. Soft vs rigid cannot be
+  judged from it.
+- **Pairing.** On the joint map, shuffling the touch–position pairing did not lower selectivity
+  (0/5).
+- **Protomap, split maps, twitches, weak early muscle.** None of these changed selectivity
+  reliably (3/5 each).
+
+**Post-hoc sensitivity analysis** (`scripts/stage0_probe_sensitivity.py`; one run-wide pressure
+and patch size, the run's pooled medians, for every region; re-scored from the saved maps; *not a
+pass rule*):
+
+| Condition | Patch / pressure (run-wide) | Single-part fraction, seeds | Null 95th pct., seeds | Beats null | Waves-only, seeds | Final beats waves-only |
+|---|---|---|---|---|---|---|
+| FULL | 3 / 0.325 | 0.109, 0.188, 0.172, 0.109, 0.219 | 0.063, 0.125, 0.079, 0.047, 0.078 | 5/5 (mean 0.159 vs 0.078; pass) | 0.000, 0.047, 0.125, 0.000, 0.016 | 5/5 (pass) |
+| no_touch_protomap | 3 / 0.325 | 0.172, 0.203, 0.156, 0.156, 0.266 | 0.062, 0.109, 0.047, 0.048, 0.094 | 5/5 (mean 0.191 vs 0.072; pass) | — | — |
+| contact_collision | 1 / 0.085 | 0.000, 0.000, 0.000, 0.109, 0.000 | 0.157, 0.156, 0.219, 0.204, 0.002 | 0/5 (mean 0.022 vs 0.147; fail) | 0.000, 0.000, 0.125, 0.000, 0.000 | 1/5 (fail) |
+| env_womb_rigid | 3 / 0.995 | 0.891, 1.000, 1.000, 1.000, 0.984 | 0.079, 1.000, 0.502, 1.000, 0.376 | 3/5 (mean 0.975 vs 0.591; fail) | 0.000, 0.000, 0.000, 0.000, 0.000 | 5/5 (pass) |
+| env_bed | 6 / 0.505 | 0.000, 0.000, 0.000, 0.000, 0.047 | 0.078, 0.080, 0.095, 0.048, 0.048 | 0/5 (mean 0.009 vs 0.070; fail) | 0.000, 0.000, 0.000, 0.000, 0.000 | 1/5 (fail) |
+| env_bed_g25 | 6 / 0.505 | 0.000, 0.000, 0.000, 0.000, 0.031 | 0.062, 0.141, 0.078, 0.079, 0.062 | 0/5 (mean 0.006 vs 0.085; fail) | 0.000, 0.000, 0.000, 0.000, 0.000 | 1/5 (fail) |
+| env_open | 2 / 0.095 | 0.406, 0.000, 0.062, 0.094, 0.266 | 0.235, 0.328, 0.252, 0.220, 0.204 | 2/5 (mean 0.166 vs 0.248; fail) | 0.031, 0.016, 0.312, 0.000, 0.141 | 3/5 (fail) |
+| no_twitches | 3 / 0.325 | 0.141, 0.125, 0.234, 0.188, 0.203 | 0.078, 0.141, 0.095, 0.078, 0.078 | 4/5 (mean 0.178 vs 0.094; pass) | 0.000, 0.047, 0.156, 0.000, 0.016 | 5/5 (pass) |
+| no_weak_early_muscle | 3 / 0.325 | 0.125, 0.062, 0.172, 0.172, 0.203 | 0.062, 0.078, 0.048, 0.062, 0.047 | 4/5 (mean 0.147 vs 0.060; pass) | 0.000, 0.047, 0.141, 0.000, 0.016 | 5/5 (pass) |
+
+| Margin comparison (run-wide probe) | A wins | Mean margin A | Mean margin B | A beats B |
+|---|---|---|---|---|
+| FULL vs env_bed | 5/5 | +0.081 | -0.060 | yes |
+| FULL vs env_bed_g25 | 5/5 | +0.081 | -0.078 | yes |
+| FULL vs env_open | 4/5 | +0.081 | -0.082 | yes |
+| FULL vs env_womb_rigid | 2/5 | +0.081 | +0.384 | no |
+| FULL vs contact_collision | 5/5 | +0.081 | -0.126 | yes |
+| FULL vs no_touch_protomap | 0/5 | +0.081 | +0.119 | no |
+
+Under this probe:
+
+- **FULL** beats its null and the waves-only map in 5 of 5 seeds.
+- **The womb map without the protomap** does as well or better (0.191 vs 0.159). The waves do not
+  help, and in 0 of 5 seeds is FULL's margin above the protomap-off margin.
+- **The womb beats bed, open and the collision womb**, as under the declared probe.
+- **The rigid womb** saturates under both probes.
+
+### Contact statistics in the held-out runs
+
+| Condition | Touch % (without torso) | dp corr within / across | Episode mean / median | Twitches touching % / share on moving limb |
+|---|---|---|---|---|
+| FULL | 99.8 (55.3) | 0.203 / 0.012 | 138 / 14 | 33 / 0.92 |
+| no_touch_protomap | 99.8 (55.3) | 0.203 / 0.012 | 138 / 14 | 33 / 0.92 |
+| body_map_joint | 99.8 (55.3) | 0.203 / 0.012 | 138 / 14 | 33 / 0.92 |
+| contact_collision | 3.3 (3.3) | 0.061 / 0.038 | 7 / 5 | 0 / 0.59 |
+| env_womb_rigid | 100.0 (63.3) | 0.167 / 0.005 | 182 / 12 | 18 / 1.00 |
+| env_bed | 100.0 (2.9) | 0.271 / 0.068 | 689 / 8 | 2 / 0.71 |
+| env_bed_g25 | 100.0 (2.9) | 0.254 / 0.069 | 455 / 6 | 2 / 0.72 |
+| env_open | 2.5 (2.5) | 0.244 / 0.068 | 7 / 6 | 0 / 0.72 |
+| no_twitches | 99.8 (54.9) | 0.204 / 0.013 | 156 / 15 | 17 / 0.32 |
+| no_weak_early_muscle | 99.8 (58.7) | 0.204 / 0.014 | 103 / 12 | 37 / 0.94 |
+| pairing_shuffle_joint | 99.8 (55.3) | 0.203 / 0.012 | 138 / 14 | 33 / 0.92 |
+
+These match the calibration statistics of Part 2. The share of touching twitches is lower without
+twitches, because continuous movement has few single-joint onsets.
+
+### S4: forward model and twin
+
+Gain = (twin error − action error) / twin error. Self-generated onsets have a motor command in the
+last 3 steps; drift-only onsets do not.
+
+| Condition | Self-generated onsets (drift-only) | Touch gain h1 / h3 / h10 | Touch gain > 0 (seeds) | Proprio gain h1 / h3 / h10 | All-steps touch / proprio gain h1 | S4 bar (touch, h1) |
+|---|---|---|---|---|---|---|
+| FULL | 1421 (714) | 0.005 / 0.006 / 0.000 | 5/5 | 0.070 / 0.063 / 0.011 | 0.003 / 0.035 | **pass** |
+| no_efference_copy | 1421 (714) | 0.000 / 0.000 / 0.000 | 0/5 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 | fail |
+| efference_shuffle | 1421 (714) | -0.000 / 0.000 / 0.013 | 0/5 | 0.000 / 0.001 / 0.003 | 0.000 / 0.000 | fail |
+| no_proprio | 1421 (714) | 0.010 / 0.012 / 0.009 | 5/5 | 0.000 / 0.000 / 0.000 | 0.007 / 0.000 | **pass** |
+| contact_collision | 349 (25) | 0.000 / 0.001 / 0.003 | 5/5 | 0.218 / 0.242 / 0.103 | 0.000 / 0.166 | **pass** |
+| env_bed | 233 (8) | 0.000 / 0.002 / 0.010 | 5/5 | 0.185 / 0.172 / 0.044 | -0.000 / 0.057 | **pass** |
+| no_touch_protomap | 1421 (714) | 0.004 / 0.006 / 0.001 | 5/5 | 0.065 / 0.059 / 0.011 | 0.003 / 0.032 | **pass** |
+
+The new bar is met: the action model predicts touch better than the twin at self-generated
+contact onsets in 5 of 5 seeds. The effect is small: 0.5% at horizon 1, 0.0% at horizon 10. It
+vanishes with the efference copy removed or shuffled. The gain is still mainly proprioceptive
+(7.0% at horizon 1).
+
+### S5: attribution
+
+Thresholds `configs/stage0/attribution_balanced.yaml`; sessions of 8,000 steps; self and external
+events subsampled to equal numbers.
+
+| Condition | AUC overall, seeds | Mean | passive_movement | delayed_feedback | omitted_contact | external_touch | mixed | ECE (base rate) | Balanced events per class |
+|---|---|---|---|---|---|---|---|---|---|
+| FULL | 0.635, 0.682, 0.729, 0.645, 0.775 | 0.693 | 0.764 | 0.702 | 0.556 | 0.646 | 0.572 | 0.153 (0.50) | 87 |
+| no_efference_copy | 0.500, 0.500, 0.500, 0.500, 0.500 | 0.500 | 0.500 | 0.500 | 0.500 | 0.500 | 0.500 | 0.239 (0.50) | 87 |
+| efference_shuffle | 0.553, 0.489, 0.486, 0.546, 0.587 | 0.532 | 0.556 | 0.518 | 0.552 | 0.504 | 0.606 | 0.225 (0.50) | 87 |
+| no_proprio | 0.737, 0.713, 0.745, 0.637, 0.743 | 0.715 | 0.720 | 0.609 | 0.623 | 0.663 | 0.611 | 0.111 (0.50) | 87 |
+
+Touch match in FULL sessions: self-touch 3.63 receptors at 0.114; external touch 3.94 receptors at 0.085. Unbalanced base rate 0.886.
+
+Events per session (FULL, mean): self_contact 533, own_movement 147, external_touch 56, passive_movement 31, mixed 26, delayed_feedback 186, omitted_contact 46
+
+How to read this:
+
+- **The AUC does not come only from passive displacement.** Delayed feedback 0.702, external
+  touch 0.646, mixed 0.572 and omitted contact 0.556 are all above chance.
+- **Removing proprioception again raises it** (0.715).
+- **Calibration error** is 0.153 at a 50% base rate. The unbalanced sessions are 88.6% self.
+
+### Orienting readout
+
+| Condition | Self cheek | External cheek | Gap (external - self) |
+|---|---|---|---|
+| FULL | 0.114 | 0.066 | -0.048 |
+| no_efference_copy | 0.120 | 0.066 | -0.054 |
+| efference_shuffle | 0.119 | 0.065 | -0.054 |
+| no_proprio | 0.097 | 0.064 | -0.033 |
+
+Orienting check: FULL gap -0.048 (external below self); with `efference_copy=False` -0.054. The difference persists without the efference copy -> **failed**.
+
+Why this counts as a failure:
+
+- **No discrimination behind the attenuation.** In FULL, `p_self` on self-cheek steps (0.251)
+  equals that on external-cheek steps (0.254).
+- **The gap comes from the stimulus.** The negative gap reflects external touches being slightly
+  weaker than self-touch after matching (0.085 vs 0.114).
+- **It persists without the efference copy** (−0.054).
+
+So there is no learned discrimination, and the check fails. It was not tuned.
+
+### Runtime
+
+| Condition | Wall s per 1,000 steps | Wall s per run |
+|---|---|---|
+| FULL | 2.48 | 139 |
+| body_map_joint | 2.32 | 131 |
+| contact_collision | 1.96 | 110 |
+| efference_shuffle | 2.22 | 123 |
+| env_bed | 2.02 | 112 |
+| env_bed_g25 | 2.00 | 111 |
+| env_open | 1.74 | 97 |
+| env_womb_rigid | 2.61 | 149 |
+| no_efference_copy | 2.31 | 128 |
+| no_proprio | 1.89 | 104 |
+| no_touch_protomap | 2.38 | 134 |
+| no_twitches | 2.37 | 134 |
+| no_weak_early_muscle | 2.40 | 136 |
+| pairing_shuffle_joint | 2.36 | 133 |
+
+### Where this leaves Stage 0
+
+- **S3 fails under the declared protocol.** The S1 revision made the womb's touch structured, and
+  for the first time it supports above-null touch selectivity that the other environments do not.
+  The protomap's added value is not shown.
+- **The open question is the probe.** If a region-uniform matched probe is adopted, it should be
+  declared, validated on ground-truth maps (`test_probe_separates_ground_truth_maps`), checked on
+  calibration seeds, and judged on fresh held-out seeds (for example 6–10). Seeds 1–5 have now
+  seen it post hoc.
+- **S6 and S7 stay parked.** S6 waits on the user.

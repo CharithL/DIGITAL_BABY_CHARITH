@@ -117,13 +117,20 @@ def main() -> None:
         print(f"\nJoint map scored on its touch weights alone: {', '.join(f3(x) for x in spf)}; null 95th pct. mean "
               f"{f3(mean(null))}; beats null {r['wins']}/{r['n']}.")
 
-    print("\n#### Paired comparisons (single-part fraction of the touch map)\n")
-    print("| Comparison | A wins (paired seeds) | Mean A | Mean B | A beats B (4 of 5 and mean) |")
-    print("|---|---|---|---|---|")
+    print("\n#### Paired comparisons\n")
+    print("Each run's probe is matched to its own contact statistics, so its null differs between "
+          "environments; the comparable quantity is the margin over the run's own null (single-part "
+          "fraction minus null 95th percentile). Raw fractions are shown for completeness.\n")
+    print("| Comparison | Margin: A wins (paired seeds) | Mean margin A | Mean margin B | A beats B on margin | Raw: A wins | Raw means A / B |")
+    print("|---|---|---|---|---|---|---|")
+    marg = lambda c: [x - y for x, y in zip(S(c, "metrics.final.body_map.single_part_fraction"),
+                                             S(c, "metrics.final.body_map.null_p95"))]
     for label, x, y in PAIRS:
         if x in by and y in by:
-            r = rule(S(x, "metrics.final.body_map.single_part_fraction"), S(y, "metrics.final.body_map.single_part_fraction"))
-            print(f"| {label} | {r['wins']}/{r['n']} | {f3(r['mean'])} | {f3(r['control_mean'])} | {'yes' if r['pass'] else 'no'} |")
+            rm = rule(marg(x), marg(y))
+            rr = rule(S(x, "metrics.final.body_map.single_part_fraction"), S(y, "metrics.final.body_map.single_part_fraction"))
+            print(f"| {label} | {rm['wins']}/{rm['n']} | {rm['mean']:+.3f} | {rm['control_mean']:+.3f} | {'yes' if rm['pass'] else 'no'} | "
+                  f"{rr['wins']}/{rr['n']} | {f3(rr['mean'])} / {f3(rr['control_mean'])} |")
 
     print("\n#### Contact statistics (held-out runs)\n")
     print("| Condition | Touch % (without torso) | dp corr within / across | Episode mean / median | Twitches touching % / share on moving limb |")
@@ -185,9 +192,15 @@ def main() -> None:
         gaps[c] = e_ - s_
         print(f"| {c} | {f3(s_)} | {f3(e_)} | {f3(gaps[c])} |")
     if "FULL" in gaps and "no_efference_copy" in gaps:
-        survives = gaps["no_efference_copy"] > 0 and gaps["no_efference_copy"] >= 0.5 * gaps["FULL"]
-        print(f"\nOrienting check: the gap {'survives' if survives else 'does not survive'} `efference_copy=False` "
-              f"({f3(gaps['no_efference_copy'])} vs FULL {f3(gaps['FULL'])}) -> **{'failed' if survives else 'passed'}**.")
+        g_full, g_off = gaps["FULL"], gaps["no_efference_copy"]
+        # guide S5: "the orienting difference, if any, disappears with efference_copy=False"; a
+        # difference of either sign that keeps its sign and at least half its size has not
+        # disappeared (change log 32: the declared wording covered only a positive gap)
+        survives = bool(np.sign(g_off) == np.sign(g_full) and abs(g_off) >= 0.5 * abs(g_full))
+        expected = g_full > 0
+        print(f"\nOrienting check: FULL gap {f3(g_full)} ({'external above self, as expected' if expected else 'external below self'}); "
+              f"with `efference_copy=False` {f3(g_off)}. The difference {'persists' if survives else 'disappears'} without the "
+              f"efference copy -> **{'failed' if (survives or not expected) else 'passed'}**.")
 
     print("\n#### Runtime\n")
     print("| Condition | Wall s per 1,000 steps | Wall s per run |")

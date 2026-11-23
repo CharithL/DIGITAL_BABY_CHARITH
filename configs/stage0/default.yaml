@@ -15,14 +15,14 @@ efference_copy: true
 efference_shuffle: false
 temporal_memory: delays
 attribution: true
-lateral_dynamics: true
+lateral_dynamics: false           # S6 parked until S3.5 passes: the S3 Gaussian neighbourhood drives the map
 inhibition_maturation: true
 gain_schedule: true
 plasticity_schedule: true
-waves: true
+waves: false                      # S7 parked (work in progress): the visual pathway is not wired into Stage0Agent
 wave_structure: real
 wave_direction_bias: false
-visual_plasticity: true
+visual_plasticity: false          # S7 parked
 audition: true
 prenatal_filter: waveform
 heartbeat: true
@@ -36,13 +36,28 @@ params:
   log:
     chunk_steps: 1000
   probes:
-    every: 0
+    every: 0                  # periodic probe battery every N steps (0 = final probe only)
+    body_map:
+      repetitions: 10         # touches per body region
+      receptors: 3            # receptors per touch (a receptor and its nearest region members)
+      pressure: 0.7
+      shuffles: 100           # shuffled receptor-to-region labels (counts per region kept)
+      sigma_scale: 0.5        # response exp(-d2 / sigma2), sigma2 = scale x median d2 (validated)
+      si_threshold: 0.5       # single-part unit: SI > threshold (declared)
+    twitch:                   # isolated-twitch probe, same count at every age
+      amplitude: 0.7          # x muscle(age)
+      direction: 1.0
+      twitch_steps: 2
+      window: 4
+      rise: 0.1               # a unit joins the burst if its activity rises by more than this
+      top_k: 4                # specific component: mean rise of the most responsive units
 
   # ---- S1: world, body, environments, skin, proprioception -------------------------------
   world:
     substeps: 4
     settle_steps: 150          # zero-torque settling at reset (not experience)
     friction_eps: 0.05         # rad/s: smoothing of Coulomb friction on a support
+    max_sensory_delay: 20      # longest delayed-feedback intervention supported
   body:
     midline_x: 16.0
     torso: {bottom_y: 12.6, top_y: 18.6, radius: 1.6}
@@ -79,7 +94,7 @@ params:
   skin:
     head_angles_deg: [-30, -55, 210, 235, 10, 170, 55, 125, 90, 270]
     cheek_angles_deg: [-30, -55, 210, 235]
-    head_rho: 0.35
+    head_rho: 0.5             # rim spread (Gaussian width) of one head contact
     torso_points: [[-1.0, 13.6], [1.0, 13.6], [-1.0, 15.6], [1.0, 15.6], [-1.0, 17.6], [1.0, 17.6]]
     torso_rho: 0.6
     arm_upper: [0.3, 0.6, 0.9]
@@ -91,6 +106,7 @@ params:
     self_full_depth: 0.4
     threshold: 0.05           # receptor threshold: weaker pressure reads as no touch
   proprio:
+    enabled: true             # false: proprioceptive channels carry only noise (S5 control)
     noise_sd: 0.01
     velocity_scale: 4.0       # rad/s mapped to 1
     delay_steps: 1
@@ -124,3 +140,79 @@ params:
     continuous:               # twitches=False: matched-budget substitute
       pace: 0.1               # share of the owed budget paid each step
       tau_steps: 10
+
+  # ---- S3: body map ---------------------------------------------------------------------
+  body_sense:                 # normalised sensory vector z = [touch 48, proprio 16]
+    norm_tau: 5000            # steps; causal running mean / pooled variance
+    var_floor: {touch: 1.0e-6, proprio: 1.0e-4}   # floors only guard against 0; the clip bounds rare channels
+    clip: 8.0
+    touch_weight: 1.0         # body-map input = weight / sqrt(channels) x z, per modality
+    proprio_weight: 1.0
+  body_map:                   # S3 calibration (seeds 101-103, 54 settings): none beat the null
+    sheet: [8, 8]
+    init_sd: 0.02
+    eta0: 0.05
+    radius: [3.0, 0.7]        # Gaussian neighbourhood (sheet units), immature -> mature (S3 path)
+    lambda_usage: 4.0         # usage homeostasis (additive); 100 turns learning into round-robin
+    usage_beta: 0.001
+    drive_sigma2: 2.0         # feedforward drive exp(-||x - w||^2 / sigma2)
+  modulator:
+    state_gain: {active_sleep: 1.0, quiet_rest: 0.2, wake_like: 0.5}
+    kappa: 1.0                # used only when surprise_modulation is on
+    surprise_cap: 3.0
+  # ---- S4: forward model and its action-blind twin -----------------------------------------
+  predictor:
+    horizons: [1, 3, 10]
+    delays: 6                 # phi = [1, s_t..s_{t-5}, a_t..a_{t-5}]
+    eta: 0.2                  # NLMS step
+    huber_delta: 1.0
+    var_tau: 1000             # running per-modality residual variance
+    var_floor: 0.0001
+    shuffle_lag: [200, 2000]  # efference_shuffle: action trace lag, drawn once per run
+    reservoir:
+      units: 128
+      density: 0.1
+      spectral_radius: 0.9
+      input_scale: 0.3
+      input_density: 0.2
+      leak: 0.3
+  # ---- S5: attribution, orienting readout, interventions ----------------------------------
+  attribution:                # operational thresholds, fitted on calibration seeds; never learned
+    tau_E: 0.0
+    s_E: 1.0
+    tau_R: 2.0
+    s_R: 0.5
+  orienting:
+    gain: 1.0
+    attenuation: 0.8          # same reflex for self and external touch; only p_self differs
+  interventions:
+    session_steps: 4000       # sealed end-of-run test session (0 = none)
+    block_steps: 500          # alternating active-sleep / wake-like blocks
+    gap_steps: [30, 60]       # steps between intervention starts
+    cheek_share: 0.3          # share of wake-block interventions that are external cheek touches
+    passive_torque: 0.5       # command units x joint torque_max
+    passive_steps: [2, 4]
+    silent_margin: 6          # motor generator held silent this much longer than the push
+    delay_steps: 5
+    delay_window: 40
+    patch_half_width: 0.5     # radians of the ellipse removed
+    patch_steps: 40
+    touch_pressure: 0.5
+    touch_radius: 0.8
+    touch_steps: [3, 6]
+  # ---- S6: maturation and E/I lateral dynamics ---------------------------------------------
+  lateral:
+    steps: 12                 # settling steps per observation
+    dt: 1.0
+    exc: {weight: 0.35, sigma: 1.0}   # narrow recurrent excitation
+    inh: {weight: 1.0, sigma: 3.0}    # broad inhibition (row-normalised)
+    saturation: 1.0
+    active_threshold: 0.2     # a unit is active if its peak settled activity exceeds this
+    drive_kappa: 0.5          # scale-free drive: exp(-(d2 - min d2) / (kappa x median))
+  maturation:
+    switch: {hearing: 0.30, touch: 0.55, vision: 0.80}   # hearing first, vision last
+    width: {hearing: 0.08, touch: 0.08, vision: 0.08}
+    off_m: 0.5                # a dial whose schedule is off is held at its m = 0.5 value
+    plasticity_floor: 0.1     # learning-rate floor, as a share of the starting rate
+    inhibition: {g_I: [0.5, 4.0], tau_I: [8.0, 1.0]}   # immature -> mature, chosen from stage0_ei_sweep
+    gain: [1.5, 1.0]          # input gain, immature -> mature (S6)

@@ -39,5 +39,7 @@ def rng_state(gen: np.random.Generator) -> str:
     return json.dumps(gen.bit_generator.state, sort_keys=True)
 
 
-def set_rng_state(gen: np.random.Generator, state: str | dict[str, Any]) -> None:
+def set_rng_state(gen: np.random.Generator, state: str | dict[str, Any] | np.ndarray) -> None:
+    if isinstance(state, np.ndarray):
+        state = str(state)
     gen.bit_generator.state = json.loads(state) if isinstance(state, str) else state

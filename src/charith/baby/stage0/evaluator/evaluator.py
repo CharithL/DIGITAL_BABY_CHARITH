@@ -8,8 +8,46 @@ import numpy as np
 from ..config import Stage0Config
 from ..log import RunLog
 from ..seeds import SeedTree
+from ..log import save_npz
 from ..types import STATE_CODE, STATES, AgentOutputs, Truth
+from .interventions import run_session
+from .metrics import attribution_metrics
+from .probes import body_map_probe, maturation_probe, twitch_probe
 from .truth import ContactStats
+
+
+class ForwardModelStats:
+    """Action model vs. twin horizon-1 errors, overall and at self-generated contact onsets."""
+
+    KEYS = ("err_action", "err_twin", "err_action_touch", "err_twin_touch")
+
+    def __init__(self) -> None:
+        self.all = {k: 0.0 for k in self.KEYS}
+        self.onset = {k: 0.0 for k in self.KEYS}
+        self.n_all = 0
+        self.n_onset = 0
+
+    def update(self, out: AgentOutputs, self_onset: bool) -> None:
+        if "err_action" not in out.extras:
+            return
+        for k in self.KEYS:
+            self.all[k] += out.extras[k]
+        self.n_all += 1
+        if self_onset:
+            for k in self.KEYS:
+                self.onset[k] += out.extras[k]
+            self.n_onset += 1
+
+    def summary(self) -> dict[str, Any]:
+        if self.n_all == 0:
+            return {}
+        res = {f"all_{k}": v / self.n_all for k, v in self.all.items()}
+        res.update({f"onset_{k}": v / max(self.n_onset, 1) for k, v in self.onset.items()})
+        res["n_self_contact_onsets"] = self.n_onset
+        res["action_beats_twin_on_self_contacts"] = bool(self.n_onset and self.onset["err_action"] < self.onset["err_twin"])
+        res["action_beats_twin_on_self_contacts_touch"] = bool(
+            self.n_onset and self.onset["err_action_touch"] < self.onset["err_twin_touch"])
+        return res
 
 
 class MotorStats:
@@ -41,6 +79,7 @@ class Evaluator:
         self.probe_every = int(cfg.p("probes.every"))
         self.contacts = ContactStats()
         self.motor = MotorStats()
+        self.fm = ForwardModelStats()
         self._last_state: str | None = None
         self.probe_results: list[dict[str, Any]] = []
 
@@ -60,17 +99,52 @@ class Evaluator:
                   "p_self": out.p_self, "p_unexplained": out.p_unexplained,
                   "p_uncertain": out.p_uncertain, "motor_evidence": out.motor_evidence,
                   "residual": out.residual, "orient": out.orient}
-        record.update(self.contacts.update(truth))
+        stats = self.contacts.update(truth)
+        record.update(stats)
+        self.fm.update(out, self_onset=stats["n_onsets"] > 0 and stats["n_ext"] == 0 and truth.intervention is None)
         self.log_.step(t, record)
 
     def probe_due(self, t: int) -> bool:
         return self.probe_every > 0 and t > 0 and (t + 1) % self.probe_every == 0
 
+    def _probe_battery(self, t: int, agent, world) -> dict[str, Any]:
+        result: dict[str, Any] = {"t": int(t), "age": float(agent.age)}
+        if agent.body_map is not None:
+            result["body_map"] = body_map_probe(agent, world, self.rng, self.cfg.p("probes.body_map"))
+            if agent.body_sheet.lateral is not None:
+                result["maturation"] = maturation_probe(agent, world, self.rng, self.cfg.p("probes.body_map"))
+            result["twitch"] = twitch_probe(agent, world, self.cfg.p("probes.twitch"))
+        return result
+
     def run_probes(self, t: int, agent, world) -> None:
-        self.log_.event(t, "probe", name="none")
+        result = self._probe_battery(t, agent, world)
+        self.probe_results.append(result)
+        bm = result.get("body_map", {})
+        self.log_.event(t, "probe", name="battery", age=result["age"],
+                        single_part_fraction=bm.get("single_part_fraction"),
+                        null_p95=bm.get("null_p95"))
 
     def finish(self, agent, world) -> dict[str, Any]:
-        return {"steps": self.cfg.total_steps, "environment": self.cfg.environment,
-                "contacts": self.contacts.summary(),
-                "motor": self.motor.summary(self.cfg.dt_ms / 1000.0),
-                "probes": self.probe_results}
+        with agent.frozen():
+            final = self._probe_battery(self.cfg.total_steps, agent, world)
+        self.log_.event(self.cfg.total_steps, "probe", name="final")
+        if agent.body_map is not None:   # enough to recompute any body-map probe offline
+            sense = agent.sense.state_dict()
+            save_npz(self.log_.dir / "final_maps.npz", {
+                "body_map_w": agent.body_map.w, "touch_mean": sense["touch"]["mean"],
+                "touch_var": sense["touch"]["var"], "proprio_mean": sense["proprio"]["mean"],
+                "proprio_var": sense["proprio"]["var"], "receptor_region": world.receptor_region,
+                "receptor_positions": world.receptor_positions(), "probe_proprio": world.current_proprio()})
+        metrics: dict[str, Any] = {
+            "steps": self.cfg.total_steps, "environment": self.cfg.environment,
+            "contacts": self.contacts.summary(), "motor": self.motor.summary(self.cfg.dt_ms / 1000.0),
+            "forward_model": self.fm.summary(), "final": final, "probes": self.probe_results}
+        P = self.cfg.p("interventions")
+        if agent.predictor is not None and int(P["session_steps"]) > 0:
+            rec = run_session(agent, world, self.rng, P)
+            save_npz(self.log_.dir / "session.npz", {k: (v.astype(str) if v.dtype.kind in "OU" else v)
+                                                      for k, v in rec.items()})
+            metrics["attribution"] = attribution_metrics(rec)
+            self.log_.event(self.cfg.total_steps, "intervention_session", steps=len(rec["E"]),
+                            labels=sorted(set(rec["label"].tolist()) - {""}))
+        return metrics

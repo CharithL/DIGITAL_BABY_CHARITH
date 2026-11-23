@@ -1,8 +1,13 @@
 """Skin: 48 receptors, pressure from walls, self-contact and external probes.
 
-Each receptor is a point on a body segment with a sensitivity radius ``rho``. Limb receptors sit
-on the segment axis with ``rho`` equal to the limb radius, so their contact depth equals the
-capsule overlap at that point. Head receptors sit on the head's rim, torso receptors on its front.
+* Limb receptors sit on the segment axis with ``rho`` equal to the limb radius, so their depth is
+  the capsule overlap at that point.
+* Head receptors sit on the head's rim. A touching segment makes one contact: its true overlap
+  with the head disc, located at the rim point facing it and spread to nearby rim receptors with
+  a Gaussian of width ``head_rho``. The same overlap drives the touching limb's own receptors,
+  so a hand on the cheek is a double touch and nothing fires before skin meets skin.
+* Torso receptors sit on the torso's front, touched by a limb passing over them (receptive radius
+  ``torso_rho``).
 """
 from __future__ import annotations
 
@@ -101,6 +106,9 @@ class Skin:
         self.allowed = allowed_pairs()
         # receptor i may be touched by segment j
         self.touchable = self.allowed[self.seg]
+        self.is_head = self.kind == 1
+        # wall depth: limb receptors carry the limb's radius; rim and front receptors sit on the skin
+        self.wall_rho = np.where(self.kind == 0, self.rho, 0.0)
 
     def positions(self, A: np.ndarray, B: np.ndarray) -> np.ndarray:
         pos = np.empty((N_TOUCH, 2))
@@ -116,5 +124,24 @@ class Skin:
     def self_pressure(self, pos: np.ndarray, A: np.ndarray, B: np.ndarray, seg_radius: np.ndarray) -> np.ndarray:
         dist = point_segment_distance(pos, A, B)                     # (48, 10)
         depth = seg_radius[None, :] + self.rho[:, None] - dist
-        depth = np.where(self.touchable, depth, -np.inf)
-        return np.clip(depth.max(axis=1) / self.full_depth_self, 0.0, 1.0)
+        depth = np.where(self.touchable & ~self.is_head[:, None], depth, -np.inf)
+        pressure = np.clip(depth.max(axis=1) / self.full_depth_self, 0.0, 1.0)
+        pressure[self.is_head] = self._head_pressure(pos[self.is_head], A, B, seg_radius)
+        return pressure
+
+    def _head_pressure(self, rim: np.ndarray, A: np.ndarray, B: np.ndarray, seg_radius: np.ndarray) -> np.ndarray:
+        centre = A[0]
+        limbs = np.flatnonzero(self.allowed[0])
+        AB = B[limbs] - A[limbs]
+        t = np.clip(np.einsum("ij,ij->i", centre - A[limbs], AB) / np.maximum(np.einsum("ij,ij->i", AB, AB), 1e-12), 0, 1)
+        q = A[limbs] + t[:, None] * AB                                   # closest axis point to the centre
+        d = np.linalg.norm(q - centre, axis=1)
+        overlap = self.head_radius + seg_radius[limbs] - d
+        hit = overlap > 0
+        if not hit.any():
+            return np.zeros(len(rim))
+        direction = (q[hit] - centre) / np.maximum(d[hit], 1e-9)[:, None]
+        contact = centre + self.head_radius * direction                  # rim point facing each limb
+        spread = np.exp(-np.sum((rim[:, None, :] - contact[None]) ** 2, axis=-1) / (2 * self.rho[self.is_head][:, None] ** 2))
+        level = np.clip(overlap[hit] / self.full_depth_self, 0.0, 1.0)
+        return (spread * level[None, :]).max(axis=1)

@@ -19,6 +19,10 @@ from .body import SAMPLE_FRAC, SAMPLE_LIMB, SAMPLE_PART, SAMPLE_SEG, Body
 from .contacts import SEG_LIMB, SEG_PART, Skin, segment_segment
 from .womb import make_environment
 
+INTERVENTION_KINDS = ("passive_displacement", "delayed_feedback", "omitted_contact", "external_touch",
+                      "external_touch_during_movement")
+TOUCH_KINDS = ("external_touch", "external_touch_during_movement")
+
 
 class World:
     def __init__(self, cfg: Stage0Config, seeds: SeedTree):
@@ -43,6 +47,7 @@ class World:
         self.perm = self._rng_layout.permutation(N_TOUCH)     # channel i <- receptor perm[i]
         self.receptor_region = self.skin.region[self.perm]
         pp = P["proprio"]
+        self.proprio_enabled = bool(pp["enabled"])
         self.noise_sd = float(pp["noise_sd"])
         self.vel_scale = float(pp["velocity_scale"])
         self.delay = int(pp["delay_steps"])
@@ -54,6 +59,8 @@ class World:
         self.ext_torque = np.zeros(N_JOINTS)
         self._last_torque = np.zeros(N_JOINTS)
         self._proprio_hist: deque[np.ndarray] = deque(maxlen=self.delay + self.pair_offset + 1)
+        self._sense_hist: deque[tuple[np.ndarray, np.ndarray]] = deque(maxlen=int(P["world"]["max_sensory_delay"]) + 1)
+        self.interventions: list[dict[str, Any]] = []
         self._last_pressure = np.zeros((3, N_TOUCH))
 
     # proprioception -------------------------------------------------------------------
@@ -64,7 +71,7 @@ class World:
         return np.concatenate([ang, vel])
 
     def _emit_proprio(self) -> np.ndarray:
-        clean = self._proprio_hist[0]
+        clean = self._proprio_hist[0] if self.proprio_enabled else np.zeros(N_PROPRIO)
         return np.clip(clean + self._rng_noise.normal(0.0, self.noise_sd, N_PROPRIO), -1.0, 1.0)
 
     # physics --------------------------------------------------------------------------
@@ -156,20 +163,31 @@ class World:
         pos = self.skin.positions(A, B)
         out = np.zeros((3, N_TOUCH))
         if env.has_wall:
-            depth, _ = env.depth(pos, self.skin.rho)
+            depth, _ = env.depth(pos, self.skin.wall_rho)
             out[0] = env.pressure(depth)
         if self.self_contact:
             out[1] = self.skin.self_pressure(pos, A, B, b.seg_radius)
+        for iv in self.interventions:
+            if iv["kind"] in TOUCH_KINDS:
+                d = np.linalg.norm(pos - pos[iv["receptor"]], axis=1)
+                r = float(iv["radius"])
+                out[2] = np.maximum(out[2], float(iv["pressure"]) * np.clip(1.0 - (d / r) ** 2, 0.0, 1.0))
         return np.where(out >= self.touch_threshold, out, 0.0)
 
-    def _emit(self) -> tuple[Observation, Truth]:
+    def _emit(self, advance: bool = False) -> tuple[Observation, Truth]:
         pressure = self._pressures()
         self._last_pressure = pressure
         total = np.clip(pressure.max(axis=0), 0.0, 1.0)
         source = np.where(total > 0, pressure.argmax(axis=0) + 1, 0)
-        obs = Observation(self.t, total[self.perm], self._emit_proprio(), np.zeros(AUDIO_FRAME),
-                          np.zeros(VISUAL_SHAPE))
+        touch, proprio = total[self.perm], self._emit_proprio()
+        if advance:
+            self._sense_hist.append((touch, proprio))
+            k = max((int(iv["delay"]) for iv in self.interventions if iv["kind"] == "delayed_feedback"), default=0)
+            if k > 0:
+                touch, proprio = self._sense_hist[max(0, len(self._sense_hist) - 1 - k)]
+        obs = Observation(self.t, touch, proprio, np.zeros(AUDIO_FRAME), np.zeros(VISUAL_SHAPE))
         truth = Truth(self.receptor_region.copy(), source[self.perm].astype(np.int64),
+                      intervention=self.interventions[-1]["kind"] if self.interventions else None,
                       extra={"q": self.body.q.copy(), "v": self.body.v.copy(),
                              "torque": self._last_torque.copy()})
         return obs, truth
@@ -187,25 +205,63 @@ class World:
         p0 = self._true_proprio()
         for _ in range(self._proprio_hist.maxlen):
             self._proprio_hist.append(p0)
-        return self._emit()
+        self._sense_hist.clear()
+        self.interventions = []
+        self.env.patch = None
+        return self._emit(advance=True)
 
     def step(self, cmd: MotorCommand) -> tuple[Observation, Truth]:
         torque = np.asarray(cmd.torque, float)
         self._last_torque = torque.copy()
         h = self.dt / self.substeps
         tau_cmd = torque * self.body.tau_max
+        self.ext_torque = np.zeros(N_JOINTS)
+        for iv in self.interventions:
+            if iv["kind"] == "passive_displacement":
+                self.ext_torque[int(iv["joint"])] += float(iv["torque"]) * self.body.tau_max[int(iv["joint"])]
         for _ in range(self.substeps):
             self._substep(tau_cmd, h)
         self.t += 1
         self._proprio_hist.append(self._true_proprio())
-        return self._emit()
+        out = self._emit(advance=True)
+        self._tick_interventions()
+        return out
+
+    def _tick_interventions(self) -> None:
+        for iv in self.interventions:
+            iv["remaining"] -= 1
+        self.interventions = [iv for iv in self.interventions if iv["remaining"] > 0]
+        if not any(iv["kind"] == "omitted_contact" for iv in self.interventions):
+            self.env.patch = None
+        if not any(iv["kind"] == "passive_displacement" for iv in self.interventions):
+            self.ext_torque = np.zeros(N_JOINTS)
 
     def sense(self) -> tuple[Observation, Truth]:
         """Observation and truth of the current state, without advancing time."""
         return self._emit()
 
+    def receptor_positions(self) -> np.ndarray:
+        """(48, 2) receptor positions at the current posture, in observation channel order."""
+        E, T = self.body.kinematics()
+        A, B = self.body.segments(E, T)
+        return self.skin.positions(A, B)[self.perm]
+
+    def current_proprio(self) -> np.ndarray:
+        """Noise-free proprioception the agent would receive now."""
+        return self._proprio_hist[0].copy()
+
     def apply_intervention(self, spec: Mapping[str, Any]) -> None:
-        raise NotImplementedError("interventions arrive in S5")
+        """Evaluator only. The label goes to Truth; the learner only feels the result."""
+        kind = spec["kind"]
+        if kind not in INTERVENTION_KINDS:
+            raise ValueError(f"unknown intervention {kind!r}")
+        entry = {k: v for k, v in spec.items()}
+        entry["remaining"] = int(spec["duration"])
+        if kind in TOUCH_KINDS:
+            entry["receptor"] = int(self.perm[int(spec["channel"])])
+        if kind == "omitted_contact":
+            self.env.patch = (float(spec["angle"]), float(spec["half_width"]))
+        self.interventions.append(entry)
 
     def wiring(self) -> ReflexWiring:
         return ReflexWiring(cheek=self.skin.cheek[self.perm].copy())
@@ -215,6 +271,9 @@ class World:
         return {"t": self.t, "q": self.body.q.copy(), "v": self.body.v.copy(),
                 "ext_torque": self.ext_torque.copy(), "last_torque": self._last_torque.copy(),
                 "proprio_hist": [p.copy() for p in self._proprio_hist],
+                "sense_hist": [[t.copy(), p.copy()] for t, p in self._sense_hist],
+                "interventions": [dict(iv) for iv in self.interventions],
+                "patch": None if self.env.patch is None else list(self.env.patch),
                 "rng_noise": rng_state(self._rng_noise), "rng_events": rng_state(self._rng_events)}
 
     def load_state_dict(self, s: Mapping[str, Any]) -> None:
@@ -225,5 +284,14 @@ class World:
         self._last_torque = np.array(s["last_torque"], float)
         self._proprio_hist.clear()
         self._proprio_hist.extend(np.array(p, float) for p in s["proprio_hist"])
+        self._sense_hist.clear()
+        self._sense_hist.extend((np.array(t, float), np.array(p, float)) for t, p in s["sense_hist"])
+        self.interventions = [{k: (v.item() if isinstance(v, np.ndarray) and v.shape == () else v)
+                               for k, v in dict(iv).items()} for iv in s["interventions"]]
+        for iv in self.interventions:
+            if isinstance(iv["kind"], np.str_):
+                iv["kind"] = str(iv["kind"])
+        patch = s["patch"]
+        self.env.patch = None if patch is None else (float(patch[0]), float(patch[1]))
         set_rng_state(self._rng_noise, s["rng_noise"])
         set_rng_state(self._rng_events, s["rng_events"])

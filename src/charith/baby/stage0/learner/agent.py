@@ -1,54 +1,211 @@
-"""Stage0Agent (S2: real clock and motor generator; learners still stubbed)."""
+"""Stage0Agent: wires CHARITH's body-side parts and learners together.
+
+Inside ``observe`` the raw sensory vector reaches the body map before attribution runs, and
+attribution never attenuates what the maps learn from. ``frozen()`` stops all learning and
+restores the complete state afterwards, so probes leave every weight bit-identical.
+"""
 from __future__ import annotations
 
+import copy
 from contextlib import contextmanager
-from typing import Iterator
+from pathlib import Path
+from typing import Any, Iterator, Mapping
 
 import numpy as np
+import yaml
 
 from ..agent.clock import Clock
+from ..agent.frontends import BodySense
 from ..agent.motor import MotorGenerator
 from ..config import Stage0Config
 from ..seeds import SeedTree
-from ..types import AgentOutputs, MotorCommand, Observation, ReflexWiring, STATES
+from ..state import flatten, unflatten
+from ..types import N_SENSE, STATES, AgentOutputs, MotorCommand, Observation, ReflexWiring
+from .attribution import Attribution, OrientingReadout
+from .body_map import BodyMap, SheetLearner
+from .maturation import LateralDynamics, Maturation
+from .modulator import Modulator
+from .predictor import ForwardModel
+
+NAN = float("nan")
 
 
 class Stage0Agent:
     def __init__(self, cfg: Stage0Config, seeds: SeedTree, wiring: ReflexWiring | None = None):
         self.cfg = cfg
+        self.seeds = seeds
+        self.wiring = wiring
         self.clock = Clock(cfg, seeds.child("clock"))
         self.motor = MotorGenerator(cfg, seeds.subtree("motor"))
+        self.maturation = Maturation(cfg)
+        self.modulator = Modulator(cfg)
+        self.sense = BodySense(cfg)
+        self.body_map = BodyMap(cfg, seeds.child("body_map")) if cfg.body_map else None
+        self.body_sheet = None
+        if self.body_map is not None:
+            lateral = (LateralDynamics(self.body_map.rows, self.body_map.cols, cfg.p("lateral"))
+                       if cfg.lateral_dynamics else None)
+            self.body_sheet = SheetLearner(self.body_map, self.maturation, "touch", lateral,
+                                           float(cfg.p("lateral.drive_kappa")))
+        self.predictor = ForwardModel(cfg, seeds.child("predictor")) if cfg.forward_model else None
+        self.attribution = Attribution(cfg) if (cfg.attribution and cfg.forward_model) else None
+        self.orienting = OrientingReadout(cfg, wiring.cheek if wiring is not None else None)
+        self.p_self = self.p_unexplained = self.p_uncertain = NAN
+        self.orient = 0.0
         self.efference = np.zeros(8, np.float32)
         self.state, self.age = STATES[0], 0.0
+        self.surprise = 0.0
+        self.motor_evidence = NAN
+        self.residual = NAN
+        self.errors: dict[str, float] = {}
+        self.obs_index = -1
+        self.n_observed = 0
+        self.last_z = np.zeros(N_SENSE)
+        self.bm_activity = np.zeros(self.body_map.n if self.body_map else 0)
+        self.bm_winner = -1
         self._frozen = False
-        self._n_observed = 0
 
+    # the step ---------------------------------------------------------------------------
     def act(self, state: str, age: float) -> MotorCommand:
         self.state, self.age = state, age
         self.efference = self.motor.step(state, age)
         return MotorCommand(self.efference)
 
     def cache_predictions(self, cmd: MotorCommand) -> None:
-        pass
+        """Predictions of the coming sensations, made before the outcome exists."""
+        if self.predictor is not None:
+            self.predictor.cache(cmd.torque, self.obs_index)
 
     def observe(self, obs: Observation) -> None:
         if not isinstance(obs, Observation):
             raise TypeError("Stage0Agent.observe accepts only an Observation")
+        self.obs_index += 1
+        z = self.sense.transform(obs.touch, obs.proprio)
         if not self._frozen:
-            self._n_observed += 1
+            self.sense.update(obs.touch, obs.proprio)
+        self.last_z = z
+        if self.body_map is not None:
+            M = self.modulator.gain(self.state, self.surprise)
+            self.bm_winner, self.bm_activity = self.body_sheet.step(z * self.sense.scale, M, self.age,
+                                                                    learn=not self._frozen)
+        if self.predictor is not None:
+            out = self.predictor.observe(z, self.obs_index, learn=not self._frozen)
+            if "motor_evidence" in out:
+                self.motor_evidence = float(out["motor_evidence"])
+                self.residual = float(out["residual"])
+                self.surprise = max(0.0, self.residual - 1.0)   # gates the next map update
+                ea, et = out["err_action"][1], out["err_twin"][1]
+                self.errors = {"err_action": float(np.mean(ea ** 2)), "err_twin": float(np.mean(et ** 2)),
+                               "err_action_touch": float(np.mean(ea[:48] ** 2)),
+                               "err_twin_touch": float(np.mean(et[:48] ** 2))}
+        # attribution comes last and only shapes a behavioural readout, never the maps' input
+        if self.attribution is not None:
+            self.p_self, self.p_unexplained, self.p_uncertain = self.attribution(self.motor_evidence, self.residual)
+        self.orient = self.orienting(obs.touch, self.p_self, self.state)
+        if not self._frozen:
+            self.n_observed += 1
 
     def replay_own_sequences(self) -> None:
         pass
 
     def outputs(self) -> AgentOutputs:
-        return AgentOutputs(state=self.state, age=self.age,
+        return AgentOutputs(p_self=self.p_self, p_unexplained=self.p_unexplained, p_uncertain=self.p_uncertain,
+                            body_map_activity=self.bm_activity.astype(np.float32), state=self.state,
+                            age=self.age, surprise=self.surprise, motor_evidence=self.motor_evidence,
+                            residual=self.residual, orient=self.orient,
                             extras={"torque_l1": float(np.abs(self.efference).sum()),
-                                    "twitch_onsets": self.motor.last_onsets})
+                                    "twitch_onsets": self.motor.last_onsets,
+                                    "bm_winner": self.bm_winner, **self.errors})
 
+    # read-only access for probes ----------------------------------------------------------
+    def body_map_distances(self, touch: np.ndarray, proprio: np.ndarray) -> np.ndarray:
+        """Squared distances (n, units) of touch patterns (n, 48) at one posture (16,)."""
+        Z = self.sense.transform_batch(np.atleast_2d(np.asarray(touch, float)), np.asarray(proprio, float))
+        return self.body_map.distances_batch(Z * self.sense.scale)
+
+    def body_map_settling(self, touch: np.ndarray, proprio: np.ndarray, age: float | None = None) -> np.ndarray | None:
+        """Settling traces (S, n, units) of touch patterns at this (or a given) age; None without E/I."""
+        if self.body_sheet is None or self.body_sheet.lateral is None:
+            return None
+        return self.body_sheet.settled(self.body_map_distances(touch, proprio), self.age if age is None else age)
+
+    # freezing and state -------------------------------------------------------------------
     @contextmanager
     def frozen(self) -> Iterator["Stage0Agent"]:
+        snapshot = copy.deepcopy(self.state_dict())
         previous, self._frozen = self._frozen, True
         try:
             yield self
         finally:
+            self.load_state_dict(snapshot)
             self._frozen = previous
+
+    @property
+    def is_frozen(self) -> bool:
+        return self._frozen
+
+    def state_dict(self) -> dict[str, Any]:
+        s: dict[str, Any] = {
+            "clock": self.clock.state_dict(), "motor": self.motor.state_dict(),
+            "sense": self.sense.state_dict(),
+            "agent": {"state": self.state, "age": self.age, "surprise": self.surprise,
+                      "efference": self.efference.copy(), "n_observed": self.n_observed,
+                      "last_z": self.last_z.copy(), "bm_activity": self.bm_activity.copy(),
+                      "bm_winner": self.bm_winner, "obs_index": self.obs_index,
+                      "motor_evidence": self.motor_evidence, "residual": self.residual,
+                      "errors": dict(self.errors), "p": [self.p_self, self.p_unexplained, self.p_uncertain],
+                      "orient": self.orient},
+        }
+        if self.body_map is not None:
+            s["body_map"] = self.body_map.state_dict()
+        if self.predictor is not None:
+            s["predictor"] = self.predictor.state_dict()
+        return s
+
+    def load_state_dict(self, s: Mapping[str, Any]) -> None:
+        self.clock.load_state_dict(s["clock"])
+        self.motor.load_state_dict(s["motor"])
+        self.sense.load_state_dict(s["sense"])
+        a = s["agent"]
+        self.state, self.age = str(a["state"]), float(a["age"])
+        self.surprise = float(a["surprise"])
+        self.efference = np.array(a["efference"], np.float32)
+        self.n_observed = int(a["n_observed"])
+        self.last_z = np.array(a["last_z"], float)
+        self.bm_activity = np.array(a["bm_activity"], float)
+        self.bm_winner = int(a["bm_winner"])
+        self.obs_index = int(a["obs_index"])
+        self.motor_evidence = float(a["motor_evidence"])
+        self.residual = float(a["residual"])
+        self.errors = {k: float(v) for k, v in dict(a["errors"]).items()}
+        self.p_self, self.p_unexplained, self.p_uncertain = (float(v) for v in a["p"])
+        self.orient = float(a["orient"])
+        if self.body_map is not None:
+            self.body_map.load_state_dict(s["body_map"])
+        if self.predictor is not None:
+            self.predictor.load_state_dict(s["predictor"])
+
+    def save(self, path: str | Path) -> None:
+        from ..log import save_npz
+        arrays = {f"state/{k}": v for k, v in flatten(self.state_dict()).items()}
+        arrays["meta/config"] = np.array(self.cfg.to_yaml())
+        arrays["meta/seed_root"] = np.array(self.seeds.root)
+        arrays["meta/seed_names"] = np.array("/".join(self.seeds._names))
+        if self.wiring is not None:
+            arrays["meta/wiring_cheek"] = self.wiring.cheek
+        save_npz(path, arrays)
+
+    @classmethod
+    def load(cls, path: str | Path) -> "Stage0Agent":
+        from ..config import from_dict
+        with np.load(path, allow_pickle=False) as z:
+            arrays = {k: z[k] for k in z.files}
+        cfg = from_dict(yaml.safe_load(str(arrays["meta/config"])))
+        seeds = SeedTree(int(arrays["meta/seed_root"]))
+        for name in filter(None, str(arrays["meta/seed_names"]).split("/")):
+            seeds = seeds.subtree(name)
+        wiring = ReflexWiring(arrays["meta/wiring_cheek"].astype(bool)) if "meta/wiring_cheek" in arrays else None
+        agent = cls(cfg, seeds, wiring=wiring)
+        agent.load_state_dict(unflatten({k[len("state/"):]: v for k, v in arrays.items()
+                                         if k.startswith("state/")}))
+        return agent

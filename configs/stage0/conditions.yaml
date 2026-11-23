@@ -34,6 +34,7 @@ conditions:
   no_caregiver: {caregiver_exposure: false}
   replay: {replay: true}
   no_consolidation: {consolidation: false}
+  no_proprio: {params: {proprio: {enabled: false}}}   # S5 control: proprioception removed
   # Module switches: not ablations; they make some metrics undefined.
   module_off_body_map: {body_map: false}
   module_off_forward_model: {forward_model: false}
@@ -42,3 +43,4 @@ conditions:
 
 groups:
   s35: [FULL, env_womb_rigid, env_bed, env_open, no_twitches, pairing_shuffle, no_weak_early_muscle]
+  s5: [FULL, no_efference_copy, efference_shuffle, no_proprio]

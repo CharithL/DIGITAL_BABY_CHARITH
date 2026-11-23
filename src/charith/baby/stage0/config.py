@@ -70,14 +70,14 @@ class Stage0Config:
     efference_shuffle: bool = False
     temporal_memory: str = "delays"    # delays | reservoir
     attribution: bool = True
-    lateral_dynamics: bool = True
+    lateral_dynamics: bool = False     # S6 parked until S3.5 passes (guide default: True)
     inhibition_maturation: bool = True
     gain_schedule: bool = True
     plasticity_schedule: bool = True
-    waves: bool = True
+    waves: bool = False                # S7 parked, not wired into Stage0Agent (guide default: True)
     wave_structure: str = "real"       # real | noise | spatial_shuffle | temporal_shuffle
     wave_direction_bias: bool = False
-    visual_plasticity: bool = True
+    visual_plasticity: bool = False    # S7 parked (guide default: True)
     audition: bool = True
     prenatal_filter: str = "waveform"  # waveform | envelope | none
     heartbeat: bool = True

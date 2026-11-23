@@ -12,7 +12,16 @@ from typing import Mapping
 
 import numpy as np
 
+from numpy.core.umath import clip as _clip      # the ufunc np.clip calls, without the wrapper
+
 from .contacts import N_SEG, SEG_LIMB, SEG_PART, cross2
+
+
+def _perp(d: np.ndarray) -> np.ndarray:
+    out = np.empty_like(d)
+    out[:, 0] = -d[:, 1]
+    out[:, 1] = d[:, 0]
+    return out
 
 LIMB_KIND = ("arm", "arm", "leg", "leg")
 
@@ -54,17 +63,34 @@ class Body:
         self.mass_moment = moment
         self.q = self.rest.copy()
         self.v = np.zeros(8)
+        self._geo_key: bytes | None = None
+        self._geo: tuple = ()
+        self._gravity: dict[float, tuple] = {}
 
     # kinematics -----------------------------------------------------------------------
     def kinematics(self, q: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
         q = self.q if q is None else q
         phi1, q2 = q[0::2], q[1::2]
         th2 = phi1 + self.flex * q2
-        d1 = np.stack([self.mirror * np.cos(phi1), np.sin(phi1)], 1)
-        d2 = np.stack([self.mirror * np.cos(th2), np.sin(th2)], 1)
+        d1 = np.empty((4, 2))
+        d1[:, 0] = self.mirror * np.cos(phi1)
+        d1[:, 1] = np.sin(phi1)
+        d2 = np.empty((4, 2))
+        d2[:, 0] = self.mirror * np.cos(th2)
+        d2[:, 1] = np.sin(th2)
         E = self.root + self.L[:, :1] * d1
         T = E + self.L[:, 1:] * d2
         return E, T
+
+    def geometry(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """(E, T, A, B) at the current posture, cached until ``q`` changes. Read-only arrays."""
+        key = self.q.tobytes()
+        if key != self._geo_key:
+            E, T = self.kinematics()
+            A, B = self.segments(E, T)
+            self._geo = (E, T, A, B)
+            self._geo_key = key
+        return self._geo
 
     def segments(self, E: np.ndarray, T: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         A = np.empty((N_SEG, 2))
@@ -77,10 +103,9 @@ class Body:
 
     def point_velocity(self, pts: np.ndarray, limb: np.ndarray, part: np.ndarray, E: np.ndarray) -> np.ndarray:
         m = self.mirror[limb]
-        perp = lambda d: np.stack([-d[:, 1], d[:, 0]], 1)
-        vel = (m * self.v[2 * limb])[:, None] * perp(pts - self.root[limb])
+        vel = (m * self.v[2 * limb])[:, None] * _perp(pts - self.root[limb])
         distal = (part == 1)
-        vel += (distal * self.flex[limb] * m * self.v[2 * limb + 1])[:, None] * perp(pts - E[limb])
+        vel += (distal * self.flex[limb] * m * self.v[2 * limb + 1])[:, None] * _perp(pts - E[limb])
         return vel
 
     def torques(self, pts: np.ndarray, F: np.ndarray, limb: np.ndarray, part: np.ndarray, E: np.ndarray) -> np.ndarray:
@@ -99,23 +124,28 @@ class Body:
         m = self.mirror[limb]
         g_root = m * cross2(pts - self.root[limb], n)
         g_dist = np.where(part == 1, self.flex[limb] * m * cross2(pts - E[limb], n), 0.0)
-        return np.stack([g_root, g_dist], 1)
+        out = np.empty((len(g_root), 2))
+        out[:, 0] = g_root
+        out[:, 1] = g_dist
+        return out
 
     def gravity_points(self, E: np.ndarray, T: np.ndarray, g: float):
         pts = np.concatenate([(self.root + E) / 2, (E + T) / 2])
-        mass = np.concatenate([self.mass[:, 0], self.mass[:, 1]])
-        F = np.zeros_like(pts)
-        F[:, 1] = -g * mass
-        limb = np.tile(np.arange(4), 2)
-        part = np.repeat([0, 1], 4)
-        return pts, F, limb, part
+        const = self._gravity.get(g)
+        if const is None:                    # forces, limbs and parts do not depend on the posture
+            mass = np.concatenate([self.mass[:, 0], self.mass[:, 1]])
+            F = np.zeros_like(pts)
+            F[:, 1] = -g * mass
+            const = (F, np.tile(np.arange(4), 2), np.repeat([0, 1], 4))
+            self._gravity[g] = const
+        return (pts,) + const
 
     def kinetic_energy(self) -> float:
         return float(0.5 * np.sum(self.inertia * self.v ** 2))
 
     def clamp_limits(self) -> None:
         low, high = self.q < self.lo, self.q > self.hi
-        self.q = np.clip(self.q, self.lo, self.hi)
+        self.q = _clip(self.q, self.lo, self.hi)
         self.v = np.where(low, np.maximum(self.v, 0.0), np.where(high, np.minimum(self.v, 0.0), self.v))
 
 

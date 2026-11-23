@@ -169,16 +169,18 @@ class Stage0Agent:
                 self.residual = float(out["residual"])
                 self.surprise = max(0.0, self.residual - 1.0)   # gates the next map update
                 ea, et = out["err_action"][1], out["err_twin"][1]
-                errors = {"err_action": float(np.mean(ea ** 2)), "err_twin": float(np.mean(et ** 2)),
-                          "err_action_touch": float(np.mean(ea[:48] ** 2)),
-                          "err_twin_touch": float(np.mean(et[:48] ** 2))}
+                # np.add.reduce(x) / n is np.mean(x), bit for bit, without the wrapper
+                errors = {"err_action": float(np.add.reduce(ea ** 2) / N_SENSE),
+                          "err_twin": float(np.add.reduce(et ** 2) / N_SENSE),
+                          "err_action_touch": float(np.add.reduce(ea[:48] ** 2) / 48),
+                          "err_twin_touch": float(np.add.reduce(et[:48] ** 2) / 48)}
                 for d, ea_d in out["err_action"].items():          # per modality and horizon (S4 report)
                     et_d = out["err_twin"].get(d)
                     if et_d is None:
                         continue
-                    for mod, sl in (("touch", slice(0, N_TOUCH)), ("proprio", slice(N_TOUCH, N_SENSE))):
-                        errors[f"err_action_{mod}_h{d}"] = float(np.mean(ea_d[sl] ** 2))
-                        errors[f"err_twin_{mod}_h{d}"] = float(np.mean(et_d[sl] ** 2))
+                    for mod, sl, n in (("touch", slice(0, N_TOUCH), N_TOUCH), ("proprio", slice(N_TOUCH, N_SENSE), N_PROPRIO)):
+                        errors[f"err_action_{mod}_h{d}"] = float(np.add.reduce(ea_d[sl] ** 2) / n)
+                        errors[f"err_twin_{mod}_h{d}"] = float(np.add.reduce(et_d[sl] ** 2) / n)
                 self.errors = errors
         # attribution comes last and only shapes a behavioural readout, never the maps' input
         if self.attribution is not None:

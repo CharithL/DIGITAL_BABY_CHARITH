@@ -16,14 +16,16 @@ from collections import deque
 from typing import Any, Mapping
 
 import numpy as np
+from numpy.core.umath import clip as _clip      # the ufunc np.clip calls, without the wrapper
 
 from ..types import N_PROPRIO, N_TOUCH
 
 LOG_2PI = float(np.log(2.0 * np.pi))
+_ONE = np.ones(1)          # the constant feature (read-only use: concatenation copies it)
 
 
 def huber_grad(e: np.ndarray, delta: float) -> np.ndarray:
-    return np.clip(e, -delta, delta)
+    return _clip(e, -delta, delta)
 
 
 class DelayFeatures:
@@ -35,13 +37,13 @@ class DelayFeatures:
         self.dim = 1 + depth * n_s + (depth * n_a if with_actions else 0)
 
     def push(self, s: np.ndarray, a: np.ndarray) -> None:
-        self.s_hist = np.roll(self.s_hist, 1, axis=0)
+        self.s_hist[1:] = self.s_hist[:-1]          # in place; the same rows as np.roll(..., 1, 0)
         self.s_hist[0] = s
-        self.a_hist = np.roll(self.a_hist, 1, axis=0)
+        self.a_hist[1:] = self.a_hist[:-1]
         self.a_hist[0] = a
 
     def phi(self) -> np.ndarray:
-        parts = [np.ones(1), self.s_hist.ravel()]
+        parts = [_ONE, self.s_hist.ravel()]
         if self.with_actions:
             parts.append(self.a_hist.ravel())
         return np.concatenate(parts)
@@ -101,6 +103,7 @@ class LinearPredictor:
         self.n_s = n_s
         self.W = {d: np.zeros((n_s, features.dim)) for d in horizons}
         self.queue: dict[int, deque] = {d: deque() for d in horizons}
+        self.queue_pp: dict[int, deque] = {d: deque() for d in horizons}   # phi . phi, in step with queue
         self.eta = float(P["eta"])
         self.delta = float(P["huber_delta"])
         self.var_alpha = 1.0 / float(P["var_tau"])
@@ -108,14 +111,18 @@ class LinearPredictor:
         self.slices = modality_slices
         self.var = {d: np.ones(len(modality_slices)) for d in horizons}
         self.updates = {d: 0 for d in horizons}
+        self.slice_n = [sl.stop - sl.start for sl in modality_slices]
+        self._buf = np.empty((n_s, features.dim))        # the outer-product update, written in place
 
     def predict(self, target_index: int) -> dict[int, np.ndarray]:
         """Queue predictions of s at target_index - 1 + d for every horizon d."""
         phi = self.f.phi()
+        pp = phi @ phi                                   # one dot product, reused at every horizon
         out = {}
         for d in self.horizons:
             s_hat = self.W[d] @ phi
             self.queue[d].append((target_index - 1 + d, phi, s_hat))
+            self.queue_pp[d].append(pp)
             out[d] = s_hat
         return out
 
@@ -123,17 +130,24 @@ class LinearPredictor:
         """Release every queued prediction whose target ``index`` has now arrived."""
         errors = {}
         for d in self.horizons:
-            q = self.queue[d]
+            q, qpp = self.queue[d], self.queue_pp[d]
             while q and q[0][0] < index:      # targets that can never arrive (e.g. after a reset)
                 q.popleft()
+                qpp.popleft()
             if q and q[0][0] == index:
                 _, phi, s_hat = q.popleft()
+                pp = qpp.popleft()
                 e = s - s_hat
                 if learn:
-                    self.W[d] += self.eta * np.outer(huber_grad(e, self.delta), phi) / (1.0 + phi @ phi)
+                    # W += eta * outer(huber(e), phi) / (1 + phi.phi), the same operations in place
+                    buf = self._buf
+                    np.multiply.outer(huber_grad(e, self.delta), phi, out=buf)
+                    np.multiply(self.eta, buf, out=buf)
+                    np.divide(buf, 1.0 + pp, out=buf)
+                    np.add(self.W[d], buf, out=self.W[d])
                     a = max(self.var_alpha, 1.0 / (self.updates[d] + 1))
                     for k, sl in enumerate(self.slices):
-                        self.var[d][k] = (1.0 - a) * self.var[d][k] + a * float(np.mean(e[sl] ** 2))
+                        self.var[d][k] = (1.0 - a) * self.var[d][k] + a * float(np.add.reduce(e[sl] ** 2) / self.slice_n[k])
                     self.updates[d] += 1
                 errors[d] = e
         return errors
@@ -143,7 +157,7 @@ class LinearPredictor:
         for k, sl in enumerate(self.slices):
             v = max(self.var[d][k], self.var_floor)
             n = sl.stop - sl.start
-            ll -= 0.5 * (float(np.sum(e[sl] ** 2)) / v + n * (LOG_2PI + np.log(v)))
+            ll -= 0.5 * (float(np.add.reduce(e[sl] ** 2)) / v + n * (LOG_2PI + np.log(v)))
         return ll
 
     def standardized_residual(self, e: np.ndarray, d: int = 1) -> float:
@@ -165,6 +179,7 @@ class LinearPredictor:
             self.updates[d] = int(s["updates"][str(d)])
             entries = s["queue"].get(str(d), []) if isinstance(s["queue"], Mapping) else []
             self.queue[d] = deque((int(t), np.array(phi, float), np.array(sh, float)) for t, phi, sh in entries)
+            self.queue_pp[d] = deque(e[1] @ e[1] for e in self.queue[d])
 
 
 BODY_SLICES = (slice(0, N_TOUCH), slice(N_TOUCH, N_TOUCH + N_PROPRIO))

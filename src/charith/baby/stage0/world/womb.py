@@ -22,6 +22,7 @@ from __future__ import annotations
 from typing import Mapping
 
 import numpy as np
+from numpy.core.umath import clip as _clip      # the ufunc np.clip calls, without the wrapper
 
 
 class Environment:
@@ -52,6 +53,8 @@ class Environment:
         self.offset = np.zeros(2)                     # wall frame drift (continuous model)
         self.angle = 0.0
         self.patch: tuple[float, float] | None = None   # (centre angle, half width), radians
+        self._frame_key: tuple | None = None
+        self._frame_val: tuple = ()
 
     @property
     def has_wall(self) -> bool:
@@ -66,29 +69,48 @@ class Environment:
         self.offset = np.asarray(offset, float).copy()
         self.angle = float(angle)
 
-    def depth(self, pts: np.ndarray, rad: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def _frame(self) -> tuple:
+        """Axes, squared axes, centre and rotation of the wall now; recomputed only on change."""
+        key = (self.cramp, self.wall_scale, self.angle, self.offset.tobytes())
+        if key != self._frame_key:
+            axes = self.axes * self.cramp / self.wall_scale
+            self._frame_val = (axes, axes ** 2, self.center + self.offset, np.cos(self.angle), np.sin(self.angle))
+            self._frame_key = key
+        return self._frame_val
+
+    def depth(self, pts: np.ndarray, rad: np.ndarray, normals: bool = True):
+        """Penetration depth (and, unless ``normals`` is False, the outward normal) of each point.
+
+        Column-wise arithmetic, bit-identical to the vectorised (n, 2) form it replaced."""
         n = len(pts)
         if not self.has_wall:
-            return np.full(n, -np.inf), np.zeros((n, 2))
-        axes = self.axes * self.cramp / self.wall_scale
-        c, s = np.cos(self.angle), np.sin(self.angle)
-        rel = pts - (self.center + self.offset)
-        d = np.stack([c * rel[:, 0] + s * rel[:, 1], -s * rel[:, 0] + c * rel[:, 1]], 1)   # wall frame
-        grad = 2.0 * d / axes ** 2
-        gn = np.maximum(np.linalg.norm(grad, axis=1), 1e-9)
-        f = np.sum((d / axes) ** 2, axis=1) - 1.0
+            return (np.full(n, -np.inf), np.zeros((n, 2))) if normals else np.full(n, -np.inf)
+        axes, axes2, centre, c, s = self._frame()
+        rel = pts - centre
+        r0, r1 = rel[:, 0], rel[:, 1]
+        d0 = c * r0 + s * r1                                                             # wall frame
+        d1 = -s * r0 + c * r1
+        g0 = 2.0 * d0 / axes2[0]
+        g1 = 2.0 * d1 / axes2[1]
+        gn = np.maximum(np.sqrt(g0 * g0 + g1 * g1), 1e-9)
+        e0, e1 = d0 / axes[0], d1 / axes[1]
+        f = (e0 * e0 + e1 * e1) - 1.0
         depth = f / gn + rad
         if self.patch is not None:
-            ang = np.arctan2(d[:, 1] / axes[1], d[:, 0] / axes[0])
+            ang = np.arctan2(d1 / axes[1], d0 / axes[0])
             off = np.abs((ang - self.patch[0] + np.pi) % (2 * np.pi) - np.pi)
             depth = np.where(off < self.patch[1], -np.inf, depth)
-        nl = -grad / gn[:, None]                                                        # wall frame
-        normal = np.stack([c * nl[:, 0] - s * nl[:, 1], s * nl[:, 0] + c * nl[:, 1]], 1)
+        if not normals:
+            return depth
+        n0, n1 = -g0 / gn, -g1 / gn                                                      # wall frame
+        normal = np.empty((n, 2))
+        normal[:, 0] = c * n0 - s * n1
+        normal[:, 1] = s * n0 + c * n1
         return depth, normal
 
     def pressure(self, depth: np.ndarray) -> np.ndarray:
         if self.soft:
-            return np.clip(depth / self.full_depth, 0.0, 1.0)
+            return _clip(depth / self.full_depth, 0.0, 1.0)
         return (depth > -self.rigid_tol).astype(float)
 
 

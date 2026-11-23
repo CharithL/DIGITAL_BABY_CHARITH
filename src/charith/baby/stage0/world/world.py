@@ -19,6 +19,7 @@ from collections import deque
 from typing import Any, Mapping
 
 import numpy as np
+from numpy.core.umath import clip as _clip      # the ufunc np.clip calls, without the wrapper
 
 from ..config import Stage0Config
 from ..seeds import SeedTree, rng_state, set_rng_state
@@ -27,6 +28,8 @@ from ..types import (AUDIO_FRAME, N_JOINTS, N_PROPRIO, N_TOUCH, VISUAL_SHAPE, Mo
 from .body import SAMPLE_FRAC, SAMPLE_LIMB, SAMPLE_PART, SAMPLE_SEG, Body
 from .contacts import SEG_LIMB, SEG_PART, Skin, segment_segment
 from .womb import make_environment
+
+_SAMPLE_FRAC_COL = SAMPLE_FRAC[:, None]
 
 INTERVENTION_KINDS = ("passive_displacement", "delayed_feedback", "omitted_contact", "external_touch",
                       "external_touch_during_movement")
@@ -72,6 +75,7 @@ class World:
             d = np.abs(self.skin.frac[:, None] - self.wall_pt_frac[None, :]) * seg_len[self.wall_pt_seg][None, :]
             sig = float(Pc["spread"])
             self.wall_spread = np.where(same & self.limb_receptor[:, None], np.exp(-d ** 2 / (2.0 * sig * sig)), 0.0)
+            self._wall_rad_all = np.concatenate([self.skin.wall_rho, self.wall_pt_rad])
         self.dt = cfg.dt_ms / 1000.0
         self.substeps = int(P["world"]["substeps"])
         self.settle_steps = int(P["world"]["settle_steps"])
@@ -82,6 +86,8 @@ class World:
         self.friction_eps = float(P["world"]["friction_eps"])
         ok = np.argwhere(np.triu(self.skin.allowed))
         self._pair_i, self._pair_j = ok[:, 0], ok[:, 1]
+        self._pair_rr = self.body.seg_radius[self._pair_i] + self.body.seg_radius[self._pair_j]
+        self._sample_rad = self.body.seg_radius[SAMPLE_SEG]
         self._rng_layout = seeds.child("layout")
         self._rng_noise = seeds.child("proprio_noise")
         self._rng_events = seeds.child("events")
@@ -109,24 +115,35 @@ class World:
     def _true_proprio(self) -> np.ndarray:
         b = self.body
         ang = 2.0 * (b.q - b.lo) / (b.hi - b.lo) - 1.0
-        vel = np.clip(b.v / self.vel_scale, -1.0, 1.0)
+        vel = _clip(b.v / self.vel_scale, -1.0, 1.0)
         return np.concatenate([ang, vel])
 
     def _emit_proprio(self) -> np.ndarray:
         clean = self._proprio_hist[0] if self.proprio_enabled else np.zeros(N_PROPRIO)
-        return np.clip(clean + self._rng_noise.normal(0.0, self.noise_sd, N_PROPRIO), -1.0, 1.0)
+        return _clip(clean + self._rng_noise.normal(0.0, self.noise_sd, N_PROPRIO), -1.0, 1.0)
 
     # physics --------------------------------------------------------------------------
+    def _contact_candidates(self, A: np.ndarray, B: np.ndarray) -> np.ndarray:
+        """Segment pairs that might overlap (a conservative bounding-circle test).
+
+        A pair can only overlap if the distance of the segment midpoints, less both half-lengths,
+        is within the sum of their radii; pairs ruled out here have no contact, so skipping them
+        leaves every result bit-identical."""
+        mid = (A + B) * 0.5
+        half = 0.5 * np.sqrt(((B - A) ** 2).sum(-1))
+        gap = np.sqrt(((mid[self._pair_i] - mid[self._pair_j]) ** 2).sum(-1)) - half[self._pair_i] - half[self._pair_j]
+        return gap <= self._pair_rr + 1e-6
+
     def _substep(self, tau_cmd: np.ndarray, h: float) -> None:
         b, env = self.body, self.env
-        E, T = b.kinematics()
-        A, B = b.segments(E, T)
+        E, T, A, B = b.geometry()
         pts_l, F_l, limb_l, part_l = [], [], [], []
         gp, gF, gl, gpart = b.gravity_points(E, T, env.gravity)
         pts_l.append(gp); F_l.append(gF); limb_l.append(gl); part_l.append(gpart)
         if env.has_wall and env.soft:
-            sp = A[SAMPLE_SEG] + SAMPLE_FRAC[:, None] * (B[SAMPLE_SEG] - A[SAMPLE_SEG])
-            depth, normal = env.depth(sp, b.seg_radius[SAMPLE_SEG])
+            As = A[SAMPLE_SEG]
+            sp = As + _SAMPLE_FRAC_COL * (B[SAMPLE_SEG] - As)
+            depth, normal = env.depth(sp, self._sample_rad)
             hit = depth > 0
             if hit.any():
                 p, n, d = sp[hit], normal[hit], depth[hit]
@@ -134,8 +151,9 @@ class World:
                 mag = np.maximum(env.k * d - env.c * vn, 0.0)
                 pts_l.append(p); F_l.append(mag[:, None] * n)
                 limb_l.append(SAMPLE_LIMB[hit]); part_l.append(SAMPLE_PART[hit])
-        if self.self_contact:
-            i, j = self._pair_i, self._pair_j
+        cand = self._contact_candidates(A, B) if self.self_contact else None
+        if cand is not None and cand.any():
+            i, j = self._pair_i[cand], self._pair_j[cand]
             Ci, Cj, dist = segment_segment(A[i], B[i], A[j], B[j])
             over = b.seg_radius[i] + b.seg_radius[j] - dist
             hit = over > 0
@@ -174,8 +192,7 @@ class World:
 
     def _project_rigid(self) -> None:
         b, env = self.body, self.env
-        E, T = b.kinematics()
-        A, B = b.segments(E, T)
+        E, T, A, B = b.geometry()
         sp = A[SAMPLE_SEG] + SAMPLE_FRAC[:, None] * (B[SAMPLE_SEG] - A[SAMPLE_SEG])
         depth, normal = env.depth(sp, b.seg_radius[SAMPLE_SEG])
         if not np.any(depth > 0):
@@ -200,12 +217,18 @@ class World:
     def _pressures(self) -> np.ndarray:
         """(3, 48) pressure by source (wall, self, external), body order."""
         b, env = self.body, self.env
-        E, T = b.kinematics()
-        A, B = b.segments(E, T)
+        E, T, A, B = b.geometry()
         pos = self.skin.positions(A, B)
         out = np.zeros((3, N_TOUCH))
+        dp = None
         if env.has_wall:
-            depth, _ = env.depth(pos, self.skin.wall_rho)
+            if self.spread is not None:                 # receptors and dense limb points, one call
+                s = self.wall_pt_seg
+                pts = A[s] + self.wall_pt_frac[:, None] * (B[s] - A[s])
+                dd = env.depth(np.concatenate([pos, pts]), self._wall_rad_all, normals=False)
+                depth, dp = dd[:N_TOUCH], dd[N_TOUCH:]
+            else:
+                depth = env.depth(pos, self.skin.wall_rho, normals=False)
             out[0] = env.pressure(depth)
         if self.back_mode is not None:
             out[0, self.torso] = np.maximum(out[0, self.torso], self._back_pressure())
@@ -223,9 +246,6 @@ class World:
         if self.spread is not None:                     # skin mechanics: spread within a segment
             limb_wall = out[0] * self.limb_receptor
             if env.has_wall:
-                s = self.wall_pt_seg
-                pts = A[s] + self.wall_pt_frac[:, None] * (B[s] - A[s])
-                dp, _ = env.depth(pts, self.wall_pt_rad)
                 limb_wall = np.maximum(limb_wall, (self.wall_spread * env.pressure(dp)[None, :]).max(axis=1))
             out = (self.spread[None, :, :] * out[:, None, :]).max(axis=2)
             out[0] = np.where(self.limb_receptor, limb_wall, out[0])   # limb wall: spread once, from the points
@@ -256,7 +276,7 @@ class World:
     def _emit(self, advance: bool = False) -> tuple[Observation, Truth]:
         pressure = self._pressures()
         self._last_pressure = pressure
-        total = np.clip(pressure.max(axis=0), 0.0, 1.0)
+        total = _clip(pressure.max(axis=0), 0.0, 1.0)
         source = np.where(total > 0, pressure.argmax(axis=0) + 1, 0)
         touch, proprio = total[self.perm], self._emit_proprio()
         if advance:

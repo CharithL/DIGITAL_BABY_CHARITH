@@ -14,8 +14,14 @@ from __future__ import annotations
 from typing import Mapping
 
 import numpy as np
+from numpy.core.umath import clip as _clip      # the ufunc np.clip calls, without the wrapper
 
 from ..types import N_TOUCH
+
+
+def _norm2(v: np.ndarray) -> np.ndarray:
+    """Euclidean norm over the last axis of length 2; bit-identical to np.linalg.norm(v, axis=-1)."""
+    return np.sqrt(v[..., 0] * v[..., 0] + v[..., 1] * v[..., 1])
 
 # Segment indices: 0 head, 1 torso, then (upper, lower) for left arm, right arm, left leg, right leg.
 N_SEG = 10
@@ -34,9 +40,9 @@ def point_segment_distance(p: np.ndarray, A: np.ndarray, B: np.ndarray) -> np.nd
     L2 = np.einsum("mi,mi->m", AB, AB)
     AP = p[:, None, :] - A[None, :, :]
     t = np.einsum("nmi,mi->nm", AP, AB) / np.maximum(L2, 1e-12)
-    t = np.where(L2 > 1e-12, np.clip(t, 0.0, 1.0), 0.0)
+    t = np.where(L2 > 1e-12, _clip(t, 0.0, 1.0), 0.0)
     C = A[None] + t[..., None] * AB[None]
-    return np.linalg.norm(p[:, None, :] - C, axis=-1)
+    return _norm2(p[:, None, :] - C)
 
 
 def segment_segment(P1, Q1, P2, Q2):
@@ -48,15 +54,15 @@ def segment_segment(P1, Q1, P2, Q2):
     a_ok, e_ok = a > eps, e > eps
     a_safe, e_safe = np.where(a_ok, a, 1.0), np.where(e_ok, e, 1.0)
     denom = a * e - b * b
-    s = np.where(denom > eps, np.clip((b * f - c * e) / np.where(denom > eps, denom, 1.0), 0, 1), 0.0)
+    s = np.where(denom > eps, _clip((b * f - c * e) / np.where(denom > eps, denom, 1.0), 0, 1), 0.0)
     t = (b * s + f) / e_safe
-    s = np.where(t < 0, np.clip(-c / a_safe, 0, 1), np.where(t > 1, np.clip((b - c) / a_safe, 0, 1), s))
-    t = np.clip(t, 0.0, 1.0)
-    s = np.where(a_ok, np.where(e_ok, s, np.clip(-c / a_safe, 0, 1)), 0.0)
-    t = np.where(e_ok, np.where(a_ok, t, np.clip(f / e_safe, 0, 1)), 0.0)
+    s = np.where(t < 0, _clip(-c / a_safe, 0, 1), np.where(t > 1, _clip((b - c) / a_safe, 0, 1), s))
+    t = _clip(t, 0.0, 1.0)
+    s = np.where(a_ok, np.where(e_ok, s, _clip(-c / a_safe, 0, 1)), 0.0)
+    t = np.where(e_ok, np.where(a_ok, t, _clip(f / e_safe, 0, 1)), 0.0)
     C1 = P1 + s[:, None] * d1
     C2 = P2 + t[:, None] * d2
-    return C1, C2, np.linalg.norm(C1 - C2, axis=-1)
+    return C1, C2, _norm2(C1 - C2)
 
 
 def allowed_pairs() -> np.ndarray:
@@ -107,6 +113,8 @@ class Skin:
         # receptor i may be touched by segment j
         self.touchable = self.allowed[self.seg]
         self.is_head = self.kind == 1
+        head_angles = self.frac[self.is_head]
+        self._head_unit = np.stack([np.cos(head_angles), np.sin(head_angles)], 1)   # constant rim directions
         # wall depth: limb receptors carry the limb's radius; rim and front receptors sit on the skin
         self.wall_rho = np.where(self.kind == 0, self.rho, 0.0)
 
@@ -139,7 +147,7 @@ class Skin:
         s = self.seg[limb]
         pos[limb] = A[s] + self.frac[limb, None] * (B[s] - A[s])
         head = self.kind == 1
-        pos[head] = A[0] + self.head_radius * np.stack([np.cos(self.frac[head]), np.sin(self.frac[head])], 1)
+        pos[head] = A[0] + self.head_radius * self._head_unit
         torso = self.kind == 2
         pos[torso] = self.fixed[torso]
         return pos
@@ -148,7 +156,7 @@ class Skin:
         dist = point_segment_distance(pos, A, B)                     # (48, 10)
         depth = seg_radius[None, :] + self.rho[:, None] - dist
         depth = np.where(self.touchable & ~self.is_head[:, None], depth, -np.inf)
-        pressure = np.clip(depth.max(axis=1) / self.full_depth_self, 0.0, 1.0)
+        pressure = _clip(depth.max(axis=1) / self.full_depth_self, 0.0, 1.0)
         pressure[self.is_head] = self._head_pressure(pos[self.is_head], A, B, seg_radius)
         return pressure
 
@@ -156,9 +164,9 @@ class Skin:
         centre = A[0]
         limbs = np.flatnonzero(self.allowed[0])
         AB = B[limbs] - A[limbs]
-        t = np.clip(np.einsum("ij,ij->i", centre - A[limbs], AB) / np.maximum(np.einsum("ij,ij->i", AB, AB), 1e-12), 0, 1)
+        t = _clip(np.einsum("ij,ij->i", centre - A[limbs], AB) / np.maximum(np.einsum("ij,ij->i", AB, AB), 1e-12), 0, 1)
         q = A[limbs] + t[:, None] * AB                                   # closest axis point to the centre
-        d = np.linalg.norm(q - centre, axis=1)
+        d = _norm2(q - centre)
         overlap = self.head_radius + seg_radius[limbs] - d
         hit = overlap > 0
         if not hit.any():
@@ -166,5 +174,5 @@ class Skin:
         direction = (q[hit] - centre) / np.maximum(d[hit], 1e-9)[:, None]
         contact = centre + self.head_radius * direction                  # rim point facing each limb
         spread = np.exp(-np.sum((rim[:, None, :] - contact[None]) ** 2, axis=-1) / (2 * self.rho[self.is_head][:, None] ** 2))
-        level = np.clip(overlap[hit] / self.full_depth_self, 0.0, 1.0)
+        level = _clip(overlap[hit] / self.full_depth_self, 0.0, 1.0)
         return (spread * level[None, :]).max(axis=1)

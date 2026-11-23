@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 import numpy as np
+from numpy.core.umath import clip as _clip      # the ufunc np.clip calls, without the wrapper
 
 from ..config import Stage0Config
 from ..types import N_PROPRIO, N_TOUCH
@@ -22,8 +23,11 @@ class ModalityNorm:
         self.alpha = 1.0 / float(tau)
         self.floor = float(var_floor)
 
+    def pooled_var(self) -> float:
+        return float(np.add.reduce(self.var) / self.var.size)      # == float(self.var.mean())
+
     def transform(self, x: np.ndarray) -> np.ndarray:
-        return (x - self.mean) / np.sqrt(max(float(self.var.mean()), self.floor))
+        return (x - self.mean) / np.sqrt(max(self.pooled_var(), self.floor))
 
     def update(self, x: np.ndarray) -> None:
         a = max(self.alpha, 1.0 / (self.count + 1))
@@ -59,11 +63,11 @@ class BodySense:
 
     def transform(self, touch: np.ndarray, proprio: np.ndarray) -> np.ndarray:
         z = np.concatenate([self.touch.transform(touch), self.proprio.transform(proprio)])
-        return np.clip(z, -self.clip, self.clip)
+        return _clip(z, -self.clip, self.clip)
 
     def transform_batch(self, touch: np.ndarray, proprio: np.ndarray) -> np.ndarray:
-        zt = (touch - self.touch.mean) / np.sqrt(max(float(self.touch.var.mean()), self.touch.floor))
-        zp = (proprio - self.proprio.mean) / np.sqrt(max(float(self.proprio.var.mean()), self.proprio.floor))
+        zt = (touch - self.touch.mean) / np.sqrt(max(self.touch.pooled_var(), self.touch.floor))
+        zp = (proprio - self.proprio.mean) / np.sqrt(max(self.proprio.pooled_var(), self.proprio.floor))
         zp = np.broadcast_to(zp, (len(zt), N_PROPRIO))
         return np.clip(np.concatenate([zt, zp], axis=1), -self.clip, self.clip)
 

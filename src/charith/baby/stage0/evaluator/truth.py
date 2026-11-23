@@ -67,6 +67,8 @@ class ContactStats:
         self.self_patch_hist = np.zeros(49)
         self.self_run = 0
         self.self_episodes: list[int] = []
+        self._pending: dict[str, list] = {"self": [], "region": [], "region_p": [], "wall": []}
+        self._n_pending = 0
         self.wall_hist = np.zeros(100)
         self.wall_saturated = 0
         self.prev_moving: np.ndarray | None = None
@@ -130,19 +132,24 @@ class ContactStats:
         own = truth.contact_source == 2
         if own.any():
             self.self_patch_hist[int(own.sum())] += 1
-            self.self_pressure_hist += np.histogram(np.clip(p[own], 0.0, 1.0), bins=self.edges)[0]
+            self._pending["self"].append(p[own])
             self.self_run += 1
         elif self.self_run:
             self.self_episodes.append(self.self_run)
             self.self_run = 0
-        for r in np.unique(region[active]):
-            sel = active & (region == r)
-            self.region_patch_hist[r, int(sel.sum())] += 1
-            self.region_pressure_hist[r] += np.histogram(np.clip(p[sel], 0.0, 1.0), bins=self.edges)[0]
+        if active.any():
+            counts = np.bincount(region[active], minlength=N_REG)
+            touched = np.flatnonzero(counts)
+            self.region_patch_hist[touched, counts[touched]] += 1
+            self._pending["region"].append(region[active])
+            self._pending["region_p"].append(p[active])
         wall = truth.contact_source == 1
         if wall.any():
-            self.wall_hist += np.histogram(np.clip(p[wall], 0.0, 1.0), bins=self.edges)[0]
+            self._pending["wall"].append(p[wall])
             self.wall_saturated += int(np.sum(p[wall] >= 0.999))
+        self._n_pending += 1
+        if self._n_pending >= 1000:
+            self._flush_histograms()
         if self.prev_p is not None:
             dp = p - self.prev_p
             self.s1 += dp
@@ -169,7 +176,24 @@ class ContactStats:
         if total > 0:
             self.twitch_shares.append(float(excess[limb].sum() / total))
 
+    def _flush_histograms(self) -> None:
+        """Bin the buffered pressures (integer counts: identical to binning them step by step)."""
+        pend = self._pending
+        if pend["self"]:
+            self.self_pressure_hist += np.histogram(np.clip(np.concatenate(pend["self"]), 0.0, 1.0), bins=self.edges)[0]
+        if pend["region"]:
+            reg, val = np.concatenate(pend["region"]), np.clip(np.concatenate(pend["region_p"]), 0.0, 1.0)
+            for r in range(N_REG):
+                sel = reg == r
+                if sel.any():
+                    self.region_pressure_hist[r] += np.histogram(val[sel], bins=self.edges)[0]
+        if pend["wall"]:
+            self.wall_hist += np.histogram(np.clip(np.concatenate(pend["wall"]), 0.0, 1.0), bins=self.edges)[0]
+        self._pending = {k: [] for k in pend}
+        self._n_pending = 0
+
     def summary(self) -> dict[str, Any]:
+        self._flush_histograms()
         per_k = 1000.0 / max(self.steps, 1)
         out: dict[str, Any] = {
             "contact_onsets_per_1000": self.onsets * per_k,
@@ -233,6 +257,7 @@ class ContactStats:
         return res
 
     def probe_match(self) -> dict[str, Any]:
+        self._flush_histograms()
         """The run's own contact pressure and patch size, per region (median over touched steps),
         for probe touches that match what the body actually felt (review section 2)."""
         counts = np.arange(49)
@@ -254,6 +279,7 @@ class ContactStats:
         return out
 
     def self_touch_match(self) -> dict[str, float]:
+        self._flush_histograms()
         """Median pressure, patch size (receptors) and episode length (steps) of self-touch, for
         external touches matched to the run's own self-touch (review section 4)."""
         n = self.self_patch_hist.sum()

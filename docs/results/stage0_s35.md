@@ -1,5 +1,9 @@
 # Stage 0, S3.5 integration checkpoint
 
+- **Part 1.** Baseline (held-out grid of 2026-11-18): S3 fails.
+- **Part 2.** S1 revision: realistic womb contact, fitted on calibration seeds and frozen.
+- **Part 3.** S3 revision and the held-out re-run (added when it is done).
+
 ## Part 1. Baseline (held-out grid of 2026-11-18): S3 fails
 
 **Result.** No body map formed. In all 50 held-out runs (10 conditions × seeds 1–5 × 50,000
@@ -191,3 +195,64 @@ Attribution (sealed 4,000-step intervention session at the end of each run):
   `world/scenes.py` and the visual probes) is committed as work in progress. Its flags `waves`
   and `visual_plasticity` default to `false`, and the visual pathway is not wired into
   `Stage0Agent`. The guide gates S7 on S6.5 and S6.5 on S3.5.
+
+## Part 2. S1 revision: realistic womb contact (fitted on calibration seeds, frozen)
+
+**Why.** A fetus is touched almost constantly by the wall, fluid, cord and placenta (Marx & Nagy
+2017). In the S1 world it floated in a roomy ellipse with a fixed trunk.
+
+**Diagnosis first** (`scripts/stage0_contact_diagnostics.py`, collision model, seeds 101–103).
+Tightening the ellipse barely changed touch, for two reasons:
+
+- **The threshold removes resting contact.** At 0.9 × the S1 axes the limbs rest on the wall on
+  93% of steps, but 97% of that contact reads below the 0.05 receptor threshold. The wall is
+  about 20× stiffer than the passive tone holding a limb against it, so a resting limb indents
+  it by a few thousandths.
+- **The fixed trunk never touches, or saturates.** The head and torso never meet the wall at
+  scale ≥ 0.9, and at 0.8 the head is pinned at pressure 1 on every step.
+
+**The continuous contact model** (`contact_model: continuous`, the new default; `collision`
+keeps the S1 world unchanged and reproduces all 171 baseline metrics of the held-out FULL seed-1
+run exactly):
+
+- **A softer wall** that a resting limb indents measurably.
+- **A wall that tightens with age.** It is the S1 room at 24 weeks and 0.92 × the axes at
+  40 weeks.
+- **A slowly moving wall.** The frame drifts and rotates around the fixed trunk (smoothed
+  Ornstein–Uhlenbeck process, τ = 10 s).
+- **Out-of-plane contact on the back and buttocks.** In the womb it comes from a drifting wall;
+  in bed the mattress gives a constant indentation; open has none.
+- **Skin spread within a segment**, never across a joint. Wall indentation is sampled at 9 points
+  per limb segment, because the elbow and knee have no receptor.
+
+Change log entries 17–26 hold the declarations, the corrections made after smoke tests and after
+the fit grid, and the selection rule.
+
+**Fit** (womb, seeds 101–103 only, 9 settings): the declared rule selected
+`contact.cramp` = [1.0, 0.92] and `contact.wall_k` = 1.5. That is the loosest wall meeting
+every target; 0.92 with stiffness 3.0 missed the duty target without the torso.
+
+**Contact statistics of the frozen world** (`runs/contact_envs`, commit `a0267c2`, seeds
+101–103, 50,000 steps, learners off, means over seeds):
+
+| Environment | Contact model | Touch on % of steps (without torso) | Head / torso / arms / legs, % of steps | Pressure-change correlation within / across regions (ratio) | Episode mean / median (steps) | Wall pressure in contact, median (saturated) | Twitches changing touch on the moving limb, % / median share of the change on it |
+|---|---|---|---|---|---|---|---|
+| womb | continuous | 99.5 (53.2) | 1.3 / 99.5 / 23.4 / 36.4 | 0.205 / 0.012 (17.1×) | 138 / 14 | 0.35 (0.4%) | 33 / 0.89 |
+| womb | collision | 3.3 (3.3) | 1.9 / 0.0 / 1.5 / 0.5 | 0.067 / 0.040 (1.7×) | 7 / 5 | 0.07 (0.0%) | 0 / 0.77 |
+| womb_rigid | continuous | 99.9 (60.3) | 0.5 / 99.9 / 32.0 / 44.4 | 0.164 / 0.004 (37.6×) | 175 / 12 | 0.99 (100%, binary by design) | 17 / 1.00 |
+| womb_rigid | collision | 7.5 (7.5) | 1.9 / 0.0 / 2.3 / 3.0 | 0.042 / 0.006 (6.9×) | 9 / 6 | 0.99 (100%, binary by design) | 2 / 1.00 |
+| bed, gravity 4.0 | continuous | 100.0 (2.7) | 1.9 / 100.0 / 1.4 / 0.1 | 0.258 / 0.072 (3.6×) | 735 / 7 | 0.51 (0.0%), the mattress | 1 / 0.71 |
+| bed, gravity 4.0 | collision | 2.8 (2.7) | 1.9 / 0.0 / 1.4 / 0.1 | 0.074 / 0.069 (1.1×) | 13 / 8 | — | 1 / 0.53 |
+| bed, gravity 2.5 | continuous | 100.0 (2.9) | 2.0 / 100.0 / 1.5 / 0.1 | 0.214 / 0.058 (3.7×) | 459 / 6 | 0.51 (0.0%), the mattress | 2 / 0.71 |
+| bed, gravity 2.5 | collision | 2.9 (2.9) | 2.0 / 0.0 / 1.5 / 0.1 | 0.053 / 0.037 (1.4×) | 9 / 6 | — | 2 / 0.53 |
+| open | continuous | 2.4 (2.4) | 1.8 / 0.0 / 1.2 / 0.1 | 0.249 / 0.067 (3.7×) | 7 / 5 | — | 0 / 0.74 |
+| open | collision | 2.4 (2.4) | 1.8 / 0.0 / 1.2 / 0.1 | 0.055 / 0.053 (1.0×) | 7 / 5 | — | 0 / 0.56 |
+
+**Targets** (declared before the fit; change log 17): the continuous womb has touch on ≥ 50% of
+steps, with or without the torso receptors, on every calibration seed. Its within-region
+correlation of pressure changes is 17× the across-region one (target ≥ 2×).
+
+**Contrast with the other environments.** Intrauterine touch is now far more correlated within
+body parts than touch in bed or open (17× against 3.6–3.7×), as Yamada et al. 2016 found for
+their fetal model. Outside the womb, touch without the torso stays as rare as in the S1 world
+(2.4–2.9% of steps).

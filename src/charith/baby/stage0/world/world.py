@@ -214,8 +214,12 @@ class World:
         for iv in self.interventions:
             if iv["kind"] in TOUCH_KINDS:
                 d = np.linalg.norm(pos - pos[iv["receptor"]], axis=1)
-                r = float(iv["radius"])
-                out[2] = np.maximum(out[2], float(iv["pressure"]) * np.clip(1.0 - (d / r) ** 2, 0.0, 1.0))
+                if "patch" in iv:        # matched to self-touch: the k receptors nearest the centre
+                    idx = np.argsort(d, kind="stable")[:max(int(iv["patch"]), 1)]
+                    out[2, idx] = np.maximum(out[2, idx], float(iv["pressure"]))
+                else:
+                    r = float(iv["radius"])
+                    out[2] = np.maximum(out[2], float(iv["pressure"]) * np.clip(1.0 - (d / r) ** 2, 0.0, 1.0))
         if self.spread is not None:                     # skin mechanics: spread within a segment
             limb_wall = out[0] * self.limb_receptor
             if env.has_wall:

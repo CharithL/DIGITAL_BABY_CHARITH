@@ -17,36 +17,64 @@ from .truth import ContactStats
 
 
 class ForwardModelStats:
-    """Action model vs. twin horizon-1 errors, overall and at self-generated contact onsets."""
+    """Action model vs. twin errors per modality and horizon (review section 3).
 
-    KEYS = ("err_action", "err_twin", "err_action_touch", "err_twin_touch")
+    Groups of steps: all; contact onsets with no external touch or intervention (``onset``, the
+    S4 definition so far); *self-generated* contact onsets, which also need a motor command in the
+    last ``window`` steps (the drifting womb wall makes onsets of its own); and the remaining
+    drift-only onsets. The S4 bar is the touch-only gain at self-generated onsets, horizon 1;
+    the proprio gain is reported separately. Gain = (twin error - action error) / twin error."""
 
-    def __init__(self) -> None:
-        self.all = {k: 0.0 for k in self.KEYS}
-        self.onset = {k: 0.0 for k in self.KEYS}
-        self.n_all = 0
-        self.n_onset = 0
+    def __init__(self, window: int = 3) -> None:
+        self.groups = ("all", "onset", "self_onset", "drift_onset")
+        self.sums = {g: {} for g in self.groups}
+        self.counts = {g: {} for g in self.groups}
+        self.recent: list[bool] = []
+        self.window = int(window)
 
-    def update(self, out: AgentOutputs, self_onset: bool) -> None:
-        if "err_action" not in out.extras:
+    def update(self, out: AgentOutputs, truth: Truth, stats: dict[str, int]) -> None:
+        torque = (truth.extra or {}).get("torque")
+        self.recent = (self.recent + [bool(torque is not None and np.any(np.asarray(torque) != 0))])[-self.window:]
+        keys = [k for k in out.extras if k.startswith("err_")]
+        if not keys:
             return
-        for k in self.KEYS:
-            self.all[k] += out.extras[k]
-        self.n_all += 1
-        if self_onset:
-            for k in self.KEYS:
-                self.onset[k] += out.extras[k]
-            self.n_onset += 1
+        onset = stats["n_onsets"] > 0 and stats["n_ext"] == 0 and truth.intervention is None
+        moved = any(self.recent)
+        for g, flag in (("all", True), ("onset", onset), ("self_onset", onset and moved),
+                        ("drift_onset", onset and not moved)):
+            if flag:
+                for k in keys:
+                    self.sums[g][k] = self.sums[g].get(k, 0.0) + float(out.extras[k])
+                    self.counts[g][k] = self.counts[g].get(k, 0) + 1
+
+    def mean(self, group: str, key: str) -> float:
+        n = self.counts[group].get(key, 0)
+        return self.sums[group][key] / n if n else float("nan")
 
     def summary(self) -> dict[str, Any]:
-        if self.n_all == 0:
+        if not self.counts["all"]:
             return {}
-        res = {f"all_{k}": v / self.n_all for k, v in self.all.items()}
-        res.update({f"onset_{k}": v / max(self.n_onset, 1) for k, v in self.onset.items()})
-        res["n_self_contact_onsets"] = self.n_onset
-        res["action_beats_twin_on_self_contacts"] = bool(self.n_onset and self.onset["err_action"] < self.onset["err_twin"])
+        res: dict[str, Any] = {}
+        for g in self.groups:
+            for k in sorted(self.sums[g]):
+                res[f"{g}_{k}"] = self.mean(g, k)
+        n = {g: self.counts[g].get("err_action", 0) for g in self.groups}
+        res["n_self_contact_onsets"] = n["onset"]
+        res["n_self_generated_onsets"] = n["self_onset"]
+        res["n_drift_onsets"] = n["drift_onset"]
+        gains: dict[str, float] = {}
+        for g in ("all", "self_onset", "drift_onset"):
+            for key in self.sums[g]:
+                if key.startswith("err_twin_") and key.count("_h"):
+                    a, t = self.mean(g, key.replace("err_twin_", "err_action_")), self.mean(g, key)
+                    gains[f"{g}_{key[len('err_twin_'):]}"] = (t - a) / t if t > 0 else float("nan")
+        res["gain"] = gains
+        res["action_beats_twin_on_self_contacts"] = bool(n["onset"] and self.mean("onset", "err_action") < self.mean("onset", "err_twin"))
         res["action_beats_twin_on_self_contacts_touch"] = bool(
-            self.n_onset and self.onset["err_action_touch"] < self.onset["err_twin_touch"])
+            n["onset"] and self.mean("onset", "err_action_touch") < self.mean("onset", "err_twin_touch"))
+        res["s4_touch_gain_self_onsets_h1"] = gains.get("self_onset_touch_h1", float("nan"))
+        res["s4_proprio_gain_self_onsets_h1"] = gains.get("self_onset_proprio_h1", float("nan"))
+        res["s4_touch_passes"] = bool(np.isfinite(res["s4_touch_gain_self_onsets_h1"]) and res["s4_touch_gain_self_onsets_h1"] > 0)
         return res
 
 
@@ -101,7 +129,7 @@ class Evaluator:
                   "residual": out.residual, "orient": out.orient}
         stats = self.contacts.update(truth)
         record.update(stats)
-        self.fm.update(out, self_onset=stats["n_onsets"] > 0 and stats["n_ext"] == 0 and truth.intervention is None)
+        self.fm.update(out, truth, stats)
         self.log_.step(t, record)
 
     def probe_due(self, t: int) -> bool:
@@ -179,10 +207,12 @@ class Evaluator:
             "forward_model": self.fm.summary(), "final": final, "probes": self.probe_results}
         P = self.cfg.p("interventions")
         if agent.predictor is not None and int(P["session_steps"]) > 0:
-            rec = run_session(agent, world, self.rng, P)
+            match = self.contacts.self_touch_match()          # external touch matched to self-touch
+            rec = run_session(agent, world, self.rng, P, match)
             save_npz(self.log_.dir / "session.npz", {k: (v.astype(str) if v.dtype.kind in "OU" else v)
                                                       for k, v in rec.items()})
-            metrics["attribution"] = attribution_metrics(rec)
+            metrics["attribution"] = attribution_metrics(rec, rng=self.rng)   # balanced self/external
+            metrics["attribution"]["self_touch_match"] = match
             self.log_.event(self.cfg.total_steps, "intervention_session", steps=len(rec["E"]),
                             labels=sorted(set(rec["label"].tolist()) - {""}))
         return metrics

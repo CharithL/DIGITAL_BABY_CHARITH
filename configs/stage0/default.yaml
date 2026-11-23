@@ -216,7 +216,7 @@ params:
     gain: 1.0
     attenuation: 0.8          # same reflex for self and external touch; only p_self differs
   interventions:
-    session_steps: 4000       # sealed end-of-run test session (0 = none)
+    session_steps: 8000       # sealed end-of-run test session (0 = none); 8000 so balanced event sets are not thin
     block_steps: 500          # alternating active-sleep / wake-like blocks
     gap_steps: [30, 60]       # steps between intervention starts
     cheek_share: 0.3          # share of wake-block interventions that are external cheek touches

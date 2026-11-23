@@ -169,9 +169,17 @@ class Stage0Agent:
                 self.residual = float(out["residual"])
                 self.surprise = max(0.0, self.residual - 1.0)   # gates the next map update
                 ea, et = out["err_action"][1], out["err_twin"][1]
-                self.errors = {"err_action": float(np.mean(ea ** 2)), "err_twin": float(np.mean(et ** 2)),
-                               "err_action_touch": float(np.mean(ea[:48] ** 2)),
-                               "err_twin_touch": float(np.mean(et[:48] ** 2))}
+                errors = {"err_action": float(np.mean(ea ** 2)), "err_twin": float(np.mean(et ** 2)),
+                          "err_action_touch": float(np.mean(ea[:48] ** 2)),
+                          "err_twin_touch": float(np.mean(et[:48] ** 2))}
+                for d, ea_d in out["err_action"].items():          # per modality and horizon (S4 report)
+                    et_d = out["err_twin"].get(d)
+                    if et_d is None:
+                        continue
+                    for mod, sl in (("touch", slice(0, N_TOUCH)), ("proprio", slice(N_TOUCH, N_SENSE))):
+                        errors[f"err_action_{mod}_h{d}"] = float(np.mean(ea_d[sl] ** 2))
+                        errors[f"err_twin_{mod}_h{d}"] = float(np.mean(et_d[sl] ** 2))
+                self.errors = errors
         # attribution comes last and only shapes a behavioural readout, never the maps' input
         if self.attribution is not None:
             self.p_self, self.p_unexplained, self.p_uncertain = self.attribution(self.motor_evidence, self.residual)

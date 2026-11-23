@@ -72,7 +72,9 @@ def session_events(rec: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     * external touch: a new externally imposed contact during a pure external-touch intervention;
     * mixed: a new external contact during an own movement (labelled as mixed by the world);
     * own movement: a motor command starts after a still step, no intervention active;
-    * passive movement: the first step of a passive displacement.
+    * passive movement: the first step of a passive displacement;
+    * delayed feedback: a new wall/self contact during a delayed-feedback window (self-made, late);
+    * omitted contact: an own movement starting while a patch of the wall is removed.
     """
     label = rec["label"]
     none = label == ""
@@ -85,32 +87,68 @@ def session_events(rec: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         "mixed": np.flatnonzero(rec["onset_ext"] & (label == "external_touch_during_movement")),
         "own_movement": np.flatnonzero(move_onset & none),
         "passive_movement": np.flatnonzero(started & (label == "passive_displacement")),
+        "delayed_feedback": np.flatnonzero(rec["onset_self"] & (label == "delayed_feedback")),
+        "omitted_contact": np.flatnonzero(move_onset & (label == "omitted_contact")),
     }
 
 
-def attribution_metrics(rec: dict[str, np.ndarray], window: int = 3) -> dict:
-    """Motor-evidence AUCs (self vs. external), calibration of p_self, and the orienting readout."""
+SELF_EVENTS = ("self_contact", "own_movement")
+EXTERNAL_EVENTS = ("external_touch", "passive_movement")
+PER_TYPE = ("passive_movement", "delayed_feedback", "omitted_contact", "external_touch", "mixed")
+
+
+def balanced(a: np.ndarray, b: np.ndarray, rng: np.random.Generator | None) -> tuple[np.ndarray, np.ndarray]:
+    """Equal numbers of the two event classes (the larger one subsampled without replacement)."""
+    if rng is None:
+        return a, b
+    n = min(a.size, b.size)
+    pick = lambda x: x[np.sort(rng.choice(x.size, size=n, replace=False))] if x.size > n else x
+    return pick(a), pick(b)
+
+
+def attribution_metrics(rec: dict[str, np.ndarray], window: int = 3,
+                        rng: np.random.Generator | None = None) -> dict:
+    """Motor-evidence AUCs (self vs. external, overall and per intervention type), calibration of
+    p_self on class-balanced events (base rate stated), and the orienting readout.
+
+    With ``rng`` the self and external event pools are subsampled to equal size (review
+    section 4), so the expected calibration error is measured at a 50% base rate."""
     ev = session_events(rec)
     E, p = rec["E"].astype(float), rec["p_self"].astype(float)
     score = {k: window_max(E, idx, window) for k, idx in ev.items()}
     pself = {k: window_max(p, idx, window) for k, idx in ev.items()}
-    self_all = np.r_[score["self_contact"], score["own_movement"]]
-    ext_all = np.r_[score["external_touch"], score["passive_movement"]]
     keep = lambda a: a[np.isfinite(a)]
+    self_E = np.r_[tuple(score[k] for k in SELF_EVENTS)]
+    self_p = np.r_[tuple(pself[k] for k in SELF_EVENTS)]
+    ext_E = np.r_[tuple(score[k] for k in EXTERNAL_EVENTS)]
+    ext_p = np.r_[tuple(pself[k] for k in EXTERNAL_EVENTS)]
+    i_self, i_ext = balanced(np.arange(self_E.size), np.arange(ext_E.size), rng)
     out = {
         "n_events": {k: int(v.size) for k, v in ev.items()},
-        "auc_all": roc_auc(keep(self_all), keep(ext_all)),
+        "n_balanced": int(min(i_self.size, i_ext.size)) if rng is not None else None,
+        "auc_all": roc_auc(keep(self_E[i_self]), keep(ext_E[i_ext])),
         "auc_touch": roc_auc(keep(score["self_contact"]), keep(score["external_touch"])),
         "auc_movement": roc_auc(keep(score["own_movement"]), keep(score["passive_movement"])),
         "auc_mixed_vs_external": roc_auc(keep(score["mixed"]), keep(score["external_touch"])),
+        "auc_by_type": {k: roc_auc(keep(self_E), keep(score[k])) for k in PER_TYPE},
         "mean_E": {k: float(np.nanmean(v)) if v.size else float("nan") for k, v in score.items()},
         "mean_p_self": {k: float(np.nanmean(v)) if v.size else float("nan") for k, v in pself.items()},
     }
-    ps = np.r_[pself["self_contact"], pself["own_movement"], pself["external_touch"], pself["passive_movement"]]
-    y = np.r_[np.ones(ev["self_contact"].size + ev["own_movement"].size),
-              np.zeros(ev["external_touch"].size + ev["passive_movement"].size)]
+    ps = np.r_[self_p[i_self], ext_p[i_ext]]
+    y = np.r_[np.ones(i_self.size), np.zeros(i_ext.size)]
     ok = np.isfinite(ps)
     out["ece_p_self"] = expected_calibration_error(ps[ok], y[ok])
+    out["ece_base_rate"] = float(y[ok].mean()) if ok.any() else float("nan")
+    ps_all = np.r_[self_p, ext_p]
+    y_all = np.r_[np.ones(self_p.size), np.zeros(ext_p.size)]
+    ok_all = np.isfinite(ps_all)
+    out["ece_p_self_unbalanced"] = expected_calibration_error(ps_all[ok_all], y_all[ok_all])
+    out["unbalanced_base_rate"] = float(y_all[ok_all].mean()) if ok_all.any() else float("nan")
+    for name in ("self_touch", "ext_touch"):                 # realised match of external to self-touch
+        if f"n_{name}" in rec:
+            on = rec[f"n_{name}"] > 0
+            out[f"{name}_patch"] = float(rec[f"n_{name}"][on].mean()) if on.any() else float("nan")
+            out[f"{name}_pressure"] = float(rec[f"p_{name}"][on].mean()) if on.any() else float("nan")
     wake = rec["state"] == "wake_like"
     orient = rec["orient"].astype(float)
     self_cheek = wake & rec["cheek_self"] & ~rec["cheek_ext"]
@@ -156,6 +194,48 @@ def fit_attribution_thresholds(E_self: np.ndarray, E_ext: np.ndarray, R_quiet: n
     j = max((np.mean(E_self[ok_s] >= c) - np.mean(E_ext[ok_e] >= c) for c in np.unique(E)), default=0.0)
     return {"tau_E": best[1], "s_E": best[2], "tau_R": tau_R, "s_R": s_R, "youden_J": float(j),
             "log_likelihood": best[0], "n_events": int(E.size)}
+
+
+def fit_attribution_thresholds_balanced(E_self: np.ndarray, E_ext: np.ndarray, R_quiet: np.ndarray,
+                                        R_self: np.ndarray, R_ext: np.ndarray,
+                                        rng: np.random.Generator) -> dict[str, float]:
+    """Operational thresholds without the likelihood refit (review section 4).
+
+    The likelihood fit learned the sessions' 73% self share and put tau_E at -43.6, calling an
+    event "self" even when the twin predicted it better, which contradicts the definition. Here:
+
+    * the self and external calibration events are first subsampled to equal numbers;
+    * tau_R and s_R come from the residual on quiet steps, as before (95th percentile; a third
+      of the 50-95% spread);
+    * tau_E is Youden's optimal cut of the motor evidence, never below 0: "self" requires the
+      action model to predict better than the twin;
+    * s_E (only the slope) minimises the expected calibration error of p_self on those
+      balanced calibration events."""
+    ok_s, ok_e = np.isfinite(E_self), np.isfinite(E_ext)
+    Es, Ee = E_self[ok_s], E_ext[ok_e]
+    Rs, Re = R_self[ok_s], R_ext[ok_e]
+    i_s, i_e = balanced(np.arange(Es.size), np.arange(Ee.size), rng)
+    Es, Ee, Rs, Re = Es[i_s], Ee[i_e], Rs[i_s], Re[i_e]
+    R = R_quiet[np.isfinite(R_quiet)]
+    tau_R = float(np.percentile(R, 95))
+    s_R = max((tau_R - float(np.percentile(R, 50))) / 3.0, 0.05)
+    E = np.r_[Es, Ee]
+    y = np.r_[np.ones(Es.size), np.zeros(Ee.size)]
+    cuts = np.unique(E)
+    j = np.array([np.mean(Es >= c) - np.mean(Ee >= c) for c in cuts]) if cuts.size else np.zeros(1)
+    youden_cut = float(cuts[int(np.argmax(j))]) if cuts.size else 0.0
+    tau_E = max(0.0, youden_cut)
+    Rev = np.where(np.isfinite(np.r_[Rs, Re]), np.r_[Rs, Re], tau_R)
+    r_fac = _sig((tau_R - Rev) / s_R)
+    best = (np.inf, 1.0)
+    for s_E in np.geomspace(0.05, 100.0, 60):
+        p = _sig((E - tau_E) / s_E) * r_fac
+        ece = expected_calibration_error(p, y)
+        if ece < best[0]:
+            best = (ece, float(s_E))
+    return {"tau_E": tau_E, "s_E": best[1], "tau_R": tau_R, "s_R": s_R, "youden_cut": youden_cut,
+            "youden_J": float(j.max()) if j.size else 0.0, "ece_calibration": float(best[0]),
+            "n_events_per_class": int(Es.size)}
 
 
 def beats_control(values: list[float], controls: list[float], min_wins: int = 4) -> dict:

@@ -110,6 +110,29 @@ class Skin:
         # wall depth: limb receptors carry the limb's radius; rim and front receptors sit on the skin
         self.wall_rho = np.where(self.kind == 0, self.rho, 0.0)
 
+    def spread_matrix(self, sigma: float, seg_length: np.ndarray) -> np.ndarray:
+        """(48, 48) skin spread in body order: exp(-d^2 / 2 sigma^2) between receptors of the same
+        segment, 0 across segments (so never across a joint). d is the distance along the segment
+        axis for limbs, the chord between rim points on the head, and the distance between
+        points on the torso front."""
+        n = len(self.seg)
+        d = np.full((n, n), np.inf)
+        same = self.seg[:, None] == self.seg[None, :]
+        limb = self.kind == 0
+        L = np.asarray(seg_length, float)[self.seg]
+        d_limb = np.abs(self.frac[:, None] - self.frac[None, :]) * L[:, None]
+        d = np.where(same & limb[:, None] & limb[None, :], d_limb, d)
+        head = self.kind == 1
+        d_head = 2.0 * self.head_radius * np.abs(np.sin((self.frac[:, None] - self.frac[None, :]) / 2.0))
+        d = np.where(same & head[:, None] & head[None, :], d_head, d)
+        torso = self.kind == 2
+        d_torso = np.linalg.norm(self.fixed[:, None, :] - self.fixed[None, :, :], axis=-1)
+        d = np.where(same & torso[:, None] & torso[None, :], d_torso, d)
+        S = np.exp(-np.minimum(d, 1e6) ** 2 / (2.0 * float(sigma) ** 2))
+        S[~same] = 0.0
+        np.fill_diagonal(S, 1.0)
+        return S
+
     def positions(self, A: np.ndarray, B: np.ndarray) -> np.ndarray:
         pos = np.empty((N_TOUCH, 2))
         limb = self.kind == 0

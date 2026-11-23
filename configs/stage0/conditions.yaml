@@ -9,6 +9,10 @@ conditions:
   env_bed: {environment: bed}
   env_open: {environment: open}
   env_womb_rigid: {environment: womb_rigid}
+  contact_collision: {contact_model: collision}        # the S1 world: roomy ellipse, collision-only contact
+  env_bed_collision: {environment: bed, contact_model: collision}
+  env_open_collision: {environment: open, contact_model: collision}
+  env_womb_rigid_collision: {environment: womb_rigid, contact_model: collision}
   no_self_contact: {self_contact: false}
   no_twitches: {twitches: false}
   no_weak_early_muscle: {weak_early_muscle: false}

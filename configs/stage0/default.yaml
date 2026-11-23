@@ -3,6 +3,7 @@
 total_steps: 50000
 dt_ms: 20
 environment: womb
+contact_model: continuous         # continuous | collision (the S1 world, kept as a condition)
 self_contact: true
 twitches: true
 weak_early_muscle: true
@@ -91,6 +92,23 @@ params:
     soft_c: 0.3
     full_depth: 0.5           # soft-wall penetration giving pressure 1
     rigid_tolerance: 0.02
+  contact:                    # contact_model: continuous (S1 revision; change log entries 17-21)
+    wall_k: 1.5               # soft-wall stiffness (the collision wall uses wall.soft_k = 6.0)
+    wall_c: 0.3
+    full_depth: 0.15          # indentation giving pressure 1 (collision wall: wall.full_depth = 0.5)
+    cramp: [1.0, 0.89]        # ellipse axes x scale at age 0 (24 weeks, the S1 room) and age 1 (40 weeks)
+    drift:                    # the wall moves around the fixed trunk (Ornstein-Uhlenbeck, stationary sd)
+      tau_steps: 500          # 10 s
+      smooth_steps: 50        # low-pass of the OU path (1 s), so patches shift smoothly, not jitter
+      offset_sd: 0.06         # wall centre, arena units
+      angle_sd: 0.03          # wall rotation, radians
+    back:                     # out-of-plane wall on the back and buttocks (the 6 torso receptors)
+      depth: [0.03, 0.09]     # mean indentation at age 0 and age 1 (pressure = depth / full_depth)
+      depth_sd: 0.02          # drift of the indentation (same tau)
+      tilt_sd: 0.01           # roll and pitch: indentation change per arena unit from the torso centre
+      bed_depth: 0.075        # supine bed: the mattress presses the back with a constant indentation
+    spread: 0.6               # skin: Gaussian width (arena units) of pressure spread within one segment
+    wall_points: 9            # wall indentation sampled at this many points along each limb segment
   skin:
     head_angles_deg: [-30, -55, 210, 235, 10, 170, 55, 125, 90, 270]
     cheek_angles_deg: [-30, -55, 210, 235]

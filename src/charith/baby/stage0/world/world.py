@@ -3,6 +3,15 @@
 ``step(cmd)`` integrates the body with ``substeps`` semi-implicit Euler substeps. Soft walls and
 skin are penalty springs; rigid surfaces are constraints (projection plus inelastic velocity).
 Observations carry touch at the current state and proprioception from ``delay_steps`` earlier.
+
+With ``contact_model: continuous`` (S1 revision) the world also
+
+* tightens the womb with developmental progress ``t / total_steps`` (``contact.cramp``);
+* drifts the wall frame (centre and rotation) around the fixed trunk, and the out-of-plane wall
+  on the back (indentation, roll, pitch), as slow Ornstein-Uhlenbeck processes;
+* presses the 6 torso receptors (the trunk surface against the out-of-plane wall: back and
+  buttocks) in the womb, and with the mattress's constant indentation in bed;
+* spreads pressure over neighbouring receptors of the same segment before the threshold.
 """
 from __future__ import annotations
 
@@ -29,8 +38,40 @@ class World:
         self.cfg = cfg
         P = cfg.params
         self.body = Body(P["body"])
-        self.env = make_environment(cfg.environment, P)
+        self.env = make_environment(cfg.environment, P, cfg.contact_model)
         self.skin = Skin(P["skin"], self.body.head_r, self.body.midline_x, self.body.limb_radius)
+        self.total_steps = int(cfg.total_steps)
+        self.continuous = cfg.contact_model == "continuous"
+        self.spread = None
+        self.back_mode = None
+        self.drift = np.zeros(6)          # wall offset x, y, wall angle, back depth, roll, pitch
+        self.drift_ou = np.zeros(6)       # the Ornstein-Uhlenbeck stage before the low-pass
+        if self.continuous:
+            Pc = P["contact"]
+            seg_len = np.concatenate([[0.0, 0.0], self.body.L.reshape(-1)])
+            self.spread = self.skin.spread_matrix(float(Pc["spread"]), seg_len)
+            dr, bk = Pc["drift"], Pc["back"]
+            self.drift_phi = float(np.exp(-1.0 / float(dr["tau_steps"])))
+            self.drift_smooth = 1.0 / float(dr["smooth_steps"])   # second, low-pass stage: smooth paths
+            self.drift_sd = np.array([dr["offset_sd"], dr["offset_sd"], dr["angle_sd"],
+                                      bk["depth_sd"], bk["tilt_sd"], bk["tilt_sd"]], float)
+            self.back_depth = tuple(float(v) for v in bk["depth"])
+            self.bed_back_depth = float(bk["bed_depth"])
+            self.back_mode = {"womb": "wall", "womb_rigid": "wall", "bed": "mattress"}.get(cfg.environment)
+            self.torso = self.skin.kind == 2
+            xy = self.skin.fixed[self.torso]
+            self.torso_rel = xy - xy.mean(axis=0)
+            # wall indentation is detected at dense points along each limb segment (an elbow can
+            # rest on the wall between two receptors) and spreads to the receptors of that segment
+            fr = np.linspace(0.0, 1.0, int(Pc["wall_points"]))
+            self.wall_pt_seg = np.repeat(np.arange(2, len(seg_len)), len(fr))
+            self.wall_pt_frac = np.tile(fr, len(seg_len) - 2)
+            self.wall_pt_rad = self.body.seg_radius[self.wall_pt_seg]
+            self.limb_receptor = self.skin.kind == 0
+            same = self.skin.seg[:, None] == self.wall_pt_seg[None, :]
+            d = np.abs(self.skin.frac[:, None] - self.wall_pt_frac[None, :]) * seg_len[self.wall_pt_seg][None, :]
+            sig = float(Pc["spread"])
+            self.wall_spread = np.where(same & self.limb_receptor[:, None], np.exp(-d ** 2 / (2.0 * sig * sig)), 0.0)
         self.dt = cfg.dt_ms / 1000.0
         self.substeps = int(P["world"]["substeps"])
         self.settle_steps = int(P["world"]["settle_steps"])
@@ -44,6 +85,7 @@ class World:
         self._rng_layout = seeds.child("layout")
         self._rng_noise = seeds.child("proprio_noise")
         self._rng_events = seeds.child("events")
+        self._rng_drift = seeds.child("drift")
         self.perm = self._rng_layout.permutation(N_TOUCH)     # channel i <- receptor perm[i]
         self.receptor_region = self.skin.region[self.perm]
         pp = P["proprio"]
@@ -165,6 +207,8 @@ class World:
         if env.has_wall:
             depth, _ = env.depth(pos, self.skin.wall_rho)
             out[0] = env.pressure(depth)
+        if self.back_mode is not None:
+            out[0, self.torso] = np.maximum(out[0, self.torso], self._back_pressure())
         if self.self_contact:
             out[1] = self.skin.self_pressure(pos, A, B, b.seg_radius)
         for iv in self.interventions:
@@ -172,7 +216,38 @@ class World:
                 d = np.linalg.norm(pos - pos[iv["receptor"]], axis=1)
                 r = float(iv["radius"])
                 out[2] = np.maximum(out[2], float(iv["pressure"]) * np.clip(1.0 - (d / r) ** 2, 0.0, 1.0))
+        if self.spread is not None:                     # skin mechanics: spread within a segment
+            limb_wall = out[0] * self.limb_receptor
+            if env.has_wall:
+                s = self.wall_pt_seg
+                pts = A[s] + self.wall_pt_frac[:, None] * (B[s] - A[s])
+                dp, _ = env.depth(pts, self.wall_pt_rad)
+                limb_wall = np.maximum(limb_wall, (self.wall_spread * env.pressure(dp)[None, :]).max(axis=1))
+            out = (self.spread[None, :, :] * out[:, None, :]).max(axis=2)
+            out[0] = np.where(self.limb_receptor, limb_wall, out[0])   # limb wall: spread once, from the points
+            if env.has_wall and not env.soft:           # rigid: 1 on contact, over the spread patch
+                out[0] = (out[0] >= 0.5).astype(float)
         return np.where(out >= self.touch_threshold, out, 0.0)
+
+    def _progress(self) -> float:
+        return min(self.t / max(self.total_steps, 1), 1.0)
+
+    def _back_pressure(self) -> np.ndarray:
+        """Out-of-plane contact on the torso receptors: the drifting womb wall, or the mattress."""
+        if self.back_mode == "mattress":
+            return np.clip(np.full(len(self.torso_rel), self.bed_back_depth) / self.env.full_depth, 0.0, 1.0)
+        lo, hi = self.back_depth
+        dz, roll, pitch = self.drift[3:]
+        d = lo + (hi - lo) * self._progress() + dz + roll * self.torso_rel[:, 0] + pitch * self.torso_rel[:, 1]
+        return self.env.pressure(d)
+
+    def _advance_drift(self) -> None:
+        if not self.continuous:
+            return
+        phi = self.drift_phi
+        self.drift_ou = phi * self.drift_ou + self.drift_sd * np.sqrt(1.0 - phi * phi) * self._rng_drift.normal(size=6)
+        self.drift = self.drift + self.drift_smooth * (self.drift_ou - self.drift)
+        self.env.set_frame(self.drift[:2], self.drift[2])
 
     def _emit(self, advance: bool = False) -> tuple[Observation, Truth]:
         pressure = self._pressures()
@@ -189,7 +264,8 @@ class World:
         truth = Truth(self.receptor_region.copy(), source[self.perm].astype(np.int64),
                       intervention=self.interventions[-1]["kind"] if self.interventions else None,
                       extra={"q": self.body.q.copy(), "v": self.body.v.copy(),
-                             "torque": self._last_torque.copy()})
+                             "torque": self._last_torque.copy(),
+                             "pressure": total[self.perm].copy()})   # true current pressure, channel order
         return obs, truth
 
     # public API ---------------------------------------------------------------------------
@@ -197,6 +273,10 @@ class World:
         self.t = 0
         self.body.q = self.body.rest.copy()
         self.body.v = np.zeros(N_JOINTS)
+        self.drift = np.zeros(6)
+        self.drift_ou = np.zeros(6)
+        self.env.set_frame(self.drift[:2], self.drift[2])
+        self.env.set_progress(0.0)
         h = self.dt / self.substeps
         for _ in range(self.settle_steps):
             for _ in range(self.substeps):
@@ -219,6 +299,8 @@ class World:
         for iv in self.interventions:
             if iv["kind"] == "passive_displacement":
                 self.ext_torque[int(iv["joint"])] += float(iv["torque"]) * self.body.tau_max[int(iv["joint"])]
+        self.env.set_progress(self._progress())
+        self._advance_drift()
         for _ in range(self.substeps):
             self._substep(tau_cmd, h)
         self.t += 1
@@ -243,6 +325,12 @@ class World:
     def receptor_positions(self) -> np.ndarray:
         """(48, 2) receptor positions at the current posture, in observation channel order."""
         E, T = self.body.kinematics()
+        A, B = self.body.segments(E, T)
+        return self.skin.positions(A, B)[self.perm]
+
+    def receptor_positions_at(self, q: np.ndarray) -> np.ndarray:
+        """(48, 2) receptor positions at posture ``q`` (e.g. a fixed reference posture), channel order."""
+        E, T = self.body.kinematics(np.asarray(q, float))
         A, B = self.body.segments(E, T)
         return self.skin.positions(A, B)[self.perm]
 
@@ -274,6 +362,7 @@ class World:
                 "sense_hist": [[t.copy(), p.copy()] for t, p in self._sense_hist],
                 "interventions": [dict(iv) for iv in self.interventions],
                 "patch": None if self.env.patch is None else list(self.env.patch),
+                "drift": self.drift.copy(), "drift_ou": self.drift_ou.copy(), "rng_drift": rng_state(self._rng_drift),
                 "rng_noise": rng_state(self._rng_noise), "rng_events": rng_state(self._rng_events)}
 
     def load_state_dict(self, s: Mapping[str, Any]) -> None:
@@ -293,5 +382,10 @@ class World:
                 iv["kind"] = str(iv["kind"])
         patch = s["patch"]
         self.env.patch = None if patch is None else (float(patch[0]), float(patch[1]))
+        self.drift = np.array(s["drift"], float)
+        self.drift_ou = np.array(s["drift_ou"], float)
+        self.env.set_frame(self.drift[:2], self.drift[2])
+        self.env.set_progress(self._progress())
+        set_rng_state(self._rng_drift, s["rng_drift"])
         set_rng_state(self._rng_noise, s["rng_noise"])
         set_rng_state(self._rng_events, s["rng_events"])

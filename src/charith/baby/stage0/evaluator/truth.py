@@ -7,17 +7,43 @@ import numpy as np
 
 from ..types import CONTACT_SOURCES, REGIONS, Truth
 
+N_REG = len(REGIONS)
+
+
+def _median_from_hist(hist: np.ndarray, edges: np.ndarray) -> float:
+    total = hist.sum()
+    if total == 0:
+        return float("nan")
+    k = int(np.searchsorted(np.cumsum(hist), total / 2.0))
+    return float(0.5 * (edges[k] + edges[k + 1]))
+
 
 class ContactStats:
-    """Contact onsets (receptor 0 -> >0 transitions), contact time and receptor-set diversity."""
+    """Contact onsets, contact time, receptor-set diversity and the structure of touch.
 
-    def __init__(self, window: int = 1000):
+    Structure (review section 1, logged for every environment):
+
+    * duty cycle: share of steps with any touch, overall and per body region;
+    * contact episodes: lengths of runs of consecutive touched steps per receptor (runs still
+      open at the end are included, censored);
+    * correlation of pressure changes ``dp_i(t) = p_i(t) - p_i(t-1)`` between receptor pairs,
+      mean over pairs within one region vs pairs across regions (receptors whose pressure never
+      changes are left out);
+    * wall pressure while in contact: median and share saturated at 1;
+    * twitch locality: for each single-joint twitch onset, ``|dp|`` per receptor summed over the
+      ``twitch_window`` steps from the onset, minus the same sum over the window just before
+      (the background: drift, other limbs). Among twitches that change touch on the moving limb,
+      the share of the excess change that falls on that limb's receptors.
+    """
+
+    def __init__(self, window: int = 1000, twitch_window: int = 3):
         self.window = int(window)
+        self.twitch_window = int(twitch_window)
         self.prev: np.ndarray | None = None
         self.steps = 0
         self.contact_steps = 0
         self.onsets = 0
-        self.onsets_by_region = np.zeros(len(REGIONS))
+        self.onsets_by_region = np.zeros(N_REG)
         self.onsets_by_source = np.zeros(len(CONTACT_SOURCES))
         self.active_steps = np.zeros(48)
         self.coactive = np.zeros((48, 48))
@@ -25,6 +51,24 @@ class ContactStats:
         self._window_sets: set[bytes] = set()
         self.window_distinct: list[int] = []
         self.region: np.ndarray | None = None
+        # structure
+        self.region_steps = np.zeros(N_REG)
+        self.steps_without_torso = 0
+        self.run = np.zeros(48, np.int64)
+        self.episodes: list[list[int]] = [[] for _ in range(N_REG)]
+        self.prev_p: np.ndarray | None = None
+        self.n_dp = 0
+        self.s1 = np.zeros(48)
+        self.s2 = np.zeros((48, 48))
+        self.edges = np.linspace(0.0, 1.0, 101)
+        self.wall_hist = np.zeros(100)
+        self.wall_saturated = 0
+        self.prev_moving: np.ndarray | None = None
+        self.dp_hist: list[np.ndarray] = []           # the last ``twitch_window`` |dp| vectors
+        self.twitch_windows: list[dict[str, Any]] = []
+        self.twitch_shares: list[float] = []
+        self.twitches = 0
+        self.touching_twitches = 0
 
     def update(self, truth: Truth) -> dict[str, int]:
         active = truth.contact_source > 0
@@ -36,7 +80,7 @@ class ContactStats:
         n_new = int(new.sum())
         self.onsets += n_new
         if n_new:
-            self.onsets_by_region += np.bincount(truth.receptor_region[new], minlength=len(REGIONS))
+            self.onsets_by_region += np.bincount(truth.receptor_region[new], minlength=N_REG)
             self.onsets_by_source += np.bincount(truth.contact_source[new], minlength=len(CONTACT_SOURCES))
         if active.any():
             self.contact_steps += 1
@@ -49,9 +93,63 @@ class ContactStats:
         if self.steps % self.window == 0:
             self.window_distinct.append(len(self._window_sets))
             self._window_sets = set()
+        self._structure_update(truth, active)
         src = truth.contact_source
         return {"n_contact": int(active.sum()), "n_onsets": n_new, "n_wall": int((src == 1).sum()),
                 "n_self": int((src == 2).sum()), "n_ext": int((src == 3).sum())}
+
+    def _structure_update(self, truth: Truth, active: np.ndarray) -> None:
+        region = self.region
+        self.region_steps += np.bincount(region[active], minlength=N_REG) > 0
+        self.steps_without_torso += bool(np.any(active & (region != 1)))
+        ended = ~active & (self.run > 0)
+        for i in np.flatnonzero(ended):
+            self.episodes[region[i]].append(int(self.run[i]))
+        self.run = np.where(active, self.run + 1, 0)
+        extra = truth.extra or {}
+        torque = extra.get("torque")
+        if torque is not None:
+            moving = np.abs(np.asarray(torque, float)) > 0
+            if self.prev_moving is not None:
+                onset = moving & ~self.prev_moving
+                if moving.sum() == 1 and onset.sum() == 1 and len(self.dp_hist) == self.twitch_window:
+                    joint = int(np.flatnonzero(moving)[0])          # a single-joint twitch begins
+                    self.twitch_windows.append({"region": 2 + joint // 2, "left": self.twitch_window,
+                                                "base": np.sum(self.dp_hist, axis=0), "win": np.zeros(48)})
+            self.prev_moving = moving
+        p = extra.get("pressure")
+        if p is None:
+            return
+        p = np.asarray(p, float)
+        wall = truth.contact_source == 1
+        if wall.any():
+            self.wall_hist += np.histogram(np.clip(p[wall], 0.0, 1.0), bins=self.edges)[0]
+            self.wall_saturated += int(np.sum(p[wall] >= 0.999))
+        if self.prev_p is not None:
+            dp = p - self.prev_p
+            self.s1 += dp
+            self.s2 += np.outer(dp, dp)
+            self.n_dp += 1
+            adp = np.abs(dp)
+            for w in self.twitch_windows:
+                w["win"] += adp
+                w["left"] -= 1
+            for w in [w for w in self.twitch_windows if w["left"] <= 0]:
+                self._close_twitch(w)
+            self.twitch_windows = [w for w in self.twitch_windows if w["left"] > 0]
+            self.dp_hist = (self.dp_hist + [adp])[-self.twitch_window:]
+        self.prev_p = p
+
+    def _close_twitch(self, w: dict[str, Any]) -> None:
+        self.twitches += 1
+        limb = self.region == w["region"]
+        if w["win"][limb].sum() <= 0:
+            return                                              # the moving limb touched nothing
+        self.touching_twitches += 1
+        excess = np.maximum(w["win"] - w["base"], 0.0)
+        total = excess.sum()
+        if total > 0:
+            self.twitch_shares.append(float(excess[limb].sum() / total))
 
     def summary(self) -> dict[str, Any]:
         per_k = 1000.0 / max(self.steps, 1)
@@ -67,6 +165,7 @@ class ContactStats:
             "receptors_ever_touched": int((self.active_steps > 0).sum()),
         }
         out.update(self.structure())
+        out.update(self.touch_structure())
         return out
 
     def structure(self) -> dict[str, float]:
@@ -82,3 +181,63 @@ class ContactStats:
         nz = p[p > 0]
         return {"within_region_coactivation": within,
                 "touch_entropy_bits": float(-(nz * np.log2(nz)).sum())}
+
+    def touch_structure(self) -> dict[str, Any]:
+        steps = max(self.steps, 1)
+        res: dict[str, Any] = {"region_duty": {r: float(self.region_steps[k] / steps) for k, r in enumerate(REGIONS)},
+                               "duty_without_torso": float(self.steps_without_torso / steps)}
+        episodes = [list(e) for e in self.episodes]
+        if self.region is not None:
+            for i in np.flatnonzero(self.run > 0):          # open (censored) episodes
+                episodes[self.region[i]].append(int(self.run[i]))
+        allep = [x for e in episodes for x in e]
+        res["episode_steps"] = {
+            "mean": float(np.mean(allep)) if allep else float("nan"),
+            "median": float(np.median(allep)) if allep else float("nan"),
+            "n": len(allep),
+            "by_region": {r: {"mean": float(np.mean(e)) if e else float("nan"),
+                              "median": float(np.median(e)) if e else float("nan"), "n": len(e)}
+                          for r, e in zip(REGIONS, episodes)}}
+        res["dp_correlation"] = self._dp_correlation()
+        n_wall = int(self.wall_hist.sum())
+        res["wall_pressure_in_contact"] = {
+            "median": _median_from_hist(self.wall_hist, self.edges),
+            "saturated_share": float(self.wall_saturated / n_wall) if n_wall else float("nan"),
+            "receptor_steps": n_wall}
+        sh = np.array(self.twitch_shares)
+        res["twitch_locality"] = {"mean_share": float(sh.mean()) if sh.size else float("nan"),
+                                  "median_share": float(np.median(sh)) if sh.size else float("nan"),
+                                  "n_twitches": int(self.twitches),
+                                  "touching_share": float(self.touching_twitches / self.twitches) if self.twitches else float("nan"),
+                                  "n_touching": int(sh.size)}
+        return res
+
+    def _dp_correlation(self) -> dict[str, Any]:
+        nan = float("nan")
+        empty = {"within": nan, "across": nan, "ratio": nan, "valid_receptors": 0,
+                 "pairs_within": 0, "pairs_across": 0, "within_by_region": {r: nan for r in REGIONS}}
+        if self.region is None or self.n_dp < 2:
+            return empty
+        n = float(self.n_dp)
+        mu = self.s1 / n
+        cov = self.s2 / n - np.outer(mu, mu)
+        sd = np.sqrt(np.maximum(np.diag(cov), 0.0))
+        valid = sd > 1e-9
+        if valid.sum() < 2:
+            return {**empty, "valid_receptors": int(valid.sum())}
+        corr = cov / np.maximum(np.outer(sd, sd), 1e-300)
+        i, j = np.triu_indices(48, 1)
+        keep = valid[i] & valid[j]
+        i, j = i[keep], j[keep]
+        c = corr[i, j]
+        same = self.region[i] == self.region[j]
+        within = float(c[same].mean()) if same.any() else nan
+        across = float(c[~same].mean()) if (~same).any() else nan
+        by_region = {}
+        for k, r in enumerate(REGIONS):
+            sel = same & (self.region[i] == k)
+            by_region[r] = float(c[sel].mean()) if sel.any() else nan
+        ratio = within / across if (np.isfinite(across) and across > 0) else nan
+        return {"within": within, "across": across, "ratio": ratio, "valid_receptors": int(valid.sum()),
+                "pairs_within": int(same.sum()), "pairs_across": int((~same).sum()),
+                "within_by_region": by_region}

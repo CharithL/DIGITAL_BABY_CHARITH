@@ -25,6 +25,7 @@ CONDITIONS_YAML = CONFIG_DIR / "conditions.yaml"
 
 CHOICES: dict[str, tuple[str, ...]] = {
     "environment": ("womb", "womb_rigid", "bed", "open"),
+    "contact_model": ("continuous", "collision"),
     "temporal_memory": ("delays", "reservoir"),
     "wave_structure": ("real", "noise", "spatial_shuffle", "temporal_shuffle"),
     "prenatal_filter": ("waveform", "envelope", "none"),
@@ -58,6 +59,7 @@ class Stage0Config:
     total_steps: int = 50_000
     dt_ms: int = 20
     environment: str = "womb"          # womb | womb_rigid | bed | open
+    contact_model: str = "continuous"  # continuous | collision (the S1 world, kept as a condition)
     self_contact: bool = True
     twitches: bool = True              # False = matched-budget continuous movement
     weak_early_muscle: bool = True

@@ -92,11 +92,11 @@ params:
     soft_c: 0.3
     full_depth: 0.5           # soft-wall penetration giving pressure 1
     rigid_tolerance: 0.02
-  contact:                    # contact_model: continuous (S1 revision; change log entries 17-21)
-    wall_k: 1.5               # soft-wall stiffness (the collision wall uses wall.soft_k = 6.0)
+  contact:                    # contact_model: continuous (S1 revision; change log entries 17-24)
+    wall_k: 1.5               # soft-wall stiffness (the collision wall uses wall.soft_k = 6.0); fitted, entry 24
     wall_c: 0.3
     full_depth: 0.15          # indentation giving pressure 1 (collision wall: wall.full_depth = 0.5)
-    cramp: [1.0, 0.89]        # ellipse axes x scale at age 0 (24 weeks, the S1 room) and age 1 (40 weeks)
+    cramp: [1.0, 0.92]        # ellipse axes x scale at age 0 (24 weeks, the S1 room) and age 1 (40 weeks); fitted, entry 24
     drift:                    # the wall moves around the fixed trunk (Ornstein-Uhlenbeck, stationary sd)
       tau_steps: 500          # 10 s
       smooth_steps: 50        # low-pass of the OU path (1 s), so patches shift smoothly, not jitter

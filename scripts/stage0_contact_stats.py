@@ -48,12 +48,23 @@ def silent_rest(over: dict, seed: int, progress: float, settle: int = 600) -> di
     world.touch_threshold = 0.0
     raw = world._pressures()                       # (3, 48) body order, before the threshold
     world.touch_threshold = thr
-    limb = world.skin.region >= 2
-    w = raw[0][limb]
-    w = w[w > 0]
-    return {"seed": seed, "progress": progress, "limb_receptors_in_contact": int(w.size),
-            "median_limb_wall_pressure": float(np.median(w)) if w.size else 0.0,
-            "share_above_threshold": float(np.mean(w >= thr)) if w.size else 0.0,
+    # rule 18: a limb resting on the wall (some of its segment points indent it) must read above
+    # threshold at its peak receptor (the spread gives every receptor of the segment a small tail)
+    E, T = world.body.kinematics()
+    A, B = world.body.segments(E, T)
+    s = world.wall_pt_seg
+    pts = A[s] + world.wall_pt_frac[:, None] * (B[s] - A[s])
+    depth, _ = world.env.depth(pts, world.wall_pt_rad)
+    peaks, reading = [], []
+    for limb in range(4):
+        region = 2 + limb
+        if np.any(depth[(s == 2 + 2 * limb) | (s == 3 + 2 * limb)] > 0):
+            peak = float(raw[0][world.skin.region == region].max())
+            peaks.append(peak)
+            reading.append(peak >= thr)
+    return {"seed": seed, "progress": progress, "limbs_resting": len(peaks),
+            "median_limb_peak_pressure": float(np.median(peaks)) if peaks else float("nan"),
+            "resting_limbs_reading": float(np.mean(reading)) if reading else float("nan"),
             "wall_regions": sorted({REGIONS[r] for r in world.skin.region[raw[0] >= thr].tolist()})}
 
 
@@ -123,7 +134,7 @@ def cmd_report(a) -> None:
     contact = {}
     for r in rows:
         c = meta[Path(r["run_dir"]).name]["config"]
-        key = (c["environment"], c["contact_model"], r["grid"])
+        key = (r["condition"], c["environment"], c["contact_model"], r["grid"])
         groups[key].append(r)
         contact[key] = c["params"]["contact"]
     silent = collections.defaultdict(list)
@@ -133,19 +144,22 @@ def cmd_report(a) -> None:
             x = json.loads(l)
             silent[x["grid"]].append(x)
     report = []
-    for (env, model, label), rs in sorted(groups.items()):
+    for (cond, env, model, label), rs in sorted(groups.items()):
         s = summarise(sorted(rs, key=lambda r: r["seed"]))
         t = targets(s)
         sil = silent.get(label, [])
-        rest = [x["median_limb_wall_pressure"] for x in sil if x["progress"] == 1.0]
-        t["rule18_resting"] = bool(sil) and all(v >= 0.05 for v in rest)
-        report.append({"environment": env, "contact_model": model, "grid": label, "summary": s, "targets": t,
-                       "cramp_end": float(contact[(env, model, label)]["cramp"][1]),
-                       "wall_k": float(contact[(env, model, label)]["wall_k"]),
-                       "silent_median_at_age": {str(p): _mean([x["median_limb_wall_pressure"] for x in sil if x["progress"] == p])
-                                                for p in AGES} if sil else {}})
+        resting = [x for x in sil if x["limbs_resting"] > 0]
+        t["rule18_resting"] = bool(resting) and all(x["median_limb_peak_pressure"] >= 0.05 for x in resting)
+        report.append({"condition": cond, "environment": env, "contact_model": model, "grid": label,
+                       "summary": s, "targets": t,
+                       "cramp_end": float(contact[(cond, env, model, label)]["cramp"][1]),
+                       "wall_k": float(contact[(cond, env, model, label)]["wall_k"]),
+                       "silent_median_at_age": {str(p): _mean([x["median_limb_peak_pressure"] for x in sil if x["progress"] == p])
+                                                for p in AGES} if sil else {},
+                       "silent_limbs_resting_at_age": {str(p): _mean([x["limbs_resting"] for x in sil if x["progress"] == p])
+                                                       for p in AGES} if sil else {}})
     (out / "contact_report.json").write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
-    print("| Environment | Model | Setting | Touch % (without torso) | Head / torso / arms / legs % | "
+    print("| Condition | Model | Setting | Touch % (without torso) | Head / torso / arms / legs % | "
           "dp corr within / across | Episode mean / median | Wall pressure median (saturated %) | "
           "Twitches touching % / share on moving limb | Resting limb pressure at 40 wk | Targets a, a w/o torso, b, graded, rule 18 |")
     print("|---|---|---|---|---|---|---|---|---|---|---|")
@@ -156,7 +170,7 @@ def cmd_report(a) -> None:
         legs = 50 * (rd["left_leg"] + rd["right_leg"])
         rest = x["silent_median_at_age"].get("1.0", float("nan"))
         flags = ", ".join("y" if t[k] else "n" for k in ("a_duty", "a_without_torso", "b_correlation", "graded", "rule18_resting"))
-        print(f"| {x['environment']} | {x['contact_model']} | {x['grid'] or '-'} | {100 * s['duty']:.1f} ({100 * s['duty_without_torso']:.1f}) | "
+        print(f"| {x['condition']} | {x['contact_model']} | {x['grid'] or '-'} | {100 * s['duty']:.1f} ({100 * s['duty_without_torso']:.1f}) | "
               f"{100 * rd['head']:.1f} / {100 * rd['torso']:.1f} / {arms:.1f} / {legs:.1f} | {s['within']:.3f} / {s['across']:.3f} | "
               f"{s['episode_mean']:.0f} / {s['episode_median']:.0f} | {s['wall_median']:.2f} ({100 * s['wall_saturated']:.1f}) | "
               f"{100 * s['twitch_touching']:.0f} / {s['twitch_share']:.2f} | {rest:.2f} | {flags} |")

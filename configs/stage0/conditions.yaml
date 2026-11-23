@@ -13,6 +13,8 @@ conditions:
   env_bed_collision: {environment: bed, contact_model: collision}
   env_open_collision: {environment: open, contact_model: collision}
   env_womb_rigid_collision: {environment: womb_rigid, contact_model: collision}
+  env_bed_g25: {environment: bed, params: {environments: {bed: {support_friction: 1.25}}}}   # bed gravity 2.5 (change log 2)
+  env_bed_g25_collision: {environment: bed, contact_model: collision, params: {environments: {bed: {support_friction: 1.25}}}}
   no_self_contact: {self_contact: false}
   no_twitches: {twitches: false}
   no_weak_early_muscle: {weak_early_muscle: false}

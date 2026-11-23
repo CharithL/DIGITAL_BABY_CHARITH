@@ -6,6 +6,16 @@
     u_j  = (1 - beta) u_j + beta [j == b]
 
 ``m`` is the touch maturation; ``eta`` keeps a floor above zero, so learning never stops.
+
+Input (``body_map_input``, review section 2):
+
+* ``split`` (default): a touch map on the 48 touch channels (like area 3b) and a position map on
+  the 16 proprioceptive channels (like 3a), each an 8 x 8 sheet with the same rule;
+* ``joint``: the S3 map on all 64 channels.
+
+Touch learning is gated: the touch map, or the touch weights of the joint map, update only on
+steps when some receptor is more than ``touch_gate`` from its running mean. Without the gate the
+~97% of steps with no touch pull every touch weight towards "no touch".
 """
 from __future__ import annotations
 
@@ -67,8 +77,12 @@ class CompetitiveMap:
         r = self.radius[0] + (self.radius[1] - self.radius[0]) * m
         return np.exp(-self.d2_sheet[b] / (2.0 * r * r))
 
-    def learn(self, x: np.ndarray, h: np.ndarray, rate: float, b: int) -> None:
-        self.w += (rate * h)[:, None] * (x - self.w)
+    def learn(self, x: np.ndarray, h: np.ndarray, rate: float, b: int, dims: np.ndarray | None = None) -> None:
+        """One update; ``dims`` (bool, n_in) restricts it to some input dimensions."""
+        if dims is None:
+            self.w += (rate * h)[:, None] * (x - self.w)
+        else:
+            self.w[:, dims] += (rate * h)[:, None] * (x[dims] - self.w[:, dims])
         self.u *= 1.0 - self.beta
         self.u[b] += self.beta
         self.wins[b] += 1
@@ -84,7 +98,14 @@ class CompetitiveMap:
         self.wins = np.array(s["wins"], np.int64)
 
 
+def make_map(cfg: Stage0Config, n_in: int, rng: np.random.Generator) -> CompetitiveMap:
+    """A sheet with the body-map rule on ``n_in`` channels (touch map 48, position map 16)."""
+    return CompetitiveMap(n_in, cfg.p("body_map"), rng, cfg.homeostasis)
+
+
 class BodyMap(CompetitiveMap):
+    """The joint S3 map on all 64 channels (``body_map_input: joint``)."""
+
     def __init__(self, cfg: Stage0Config, rng: np.random.Generator):
         super().__init__(64, cfg.p("body_map"), rng, cfg.homeostasis)
 
@@ -114,8 +135,10 @@ class SheetLearner:
         g_I, tau_I = self.maturation.inhibition(self.sense, age)
         return self.lateral.settle(drive, self.maturation.gain(self.sense, age), g_I, tau_I)
 
-    def step(self, x: np.ndarray, M: float, age: float, learn: bool) -> tuple[int, np.ndarray]:
-        """One observation: returns (winner, activity). Learns only when ``learn``."""
+    def step(self, x: np.ndarray, M: float, age: float, learn: bool,
+             dims: np.ndarray | None = None) -> tuple[int, np.ndarray]:
+        """One observation: returns (winner, activity). Learns only when ``learn``, and only on
+        the input dimensions ``dims`` when given."""
         d2 = self.map.distances(x)
         b = self.map.winner(d2)
         if self.lateral is not None:
@@ -123,6 +146,6 @@ class SheetLearner:
         else:
             h = self.map.gaussian(b, self.maturation.m(self.sense, age))
         if learn:
-            self.map.learn(x, h, self.map.eta0 * self.maturation.plasticity(self.sense, age) * M, b)
+            self.map.learn(x, h, self.map.eta0 * self.maturation.plasticity(self.sense, age) * M, b, dims)
         activity = h if self.lateral is not None else self.map.drive(d2)
         return b, activity

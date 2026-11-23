@@ -85,8 +85,8 @@ def test_three_factor_off_gives_unit_gate():
     assert all(on.gain(s, 5.0) == gains[s] for s in STATES)     # kappa = 0 until enabled
 
 
-def _short_run(seed=1, steps=600):
-    cfg = load_config(overrides={"total_steps": 5000})
+def _short_run(seed=1, steps=600, body_map_input="split"):
+    cfg = load_config(overrides={"total_steps": 5000, "body_map_input": body_map_input})
     world = World(cfg, SeedTree(seed).subtree("world"))
     obs, _ = world.reset()
     agent = Stage0Agent(cfg, SeedTree(seed).subtree("agent"), wiring=world.wiring())
@@ -110,31 +110,37 @@ def _flat_equal(a, b):
     return a == b
 
 
-def test_probe_leaves_the_agent_bit_identical():
-    cfg, world, agent = _short_run()
+@pytest.mark.parametrize("body_map_input", ["split", "joint"])
+def test_probe_leaves_the_agent_bit_identical(body_map_input):
+    cfg, world, agent = _short_run(body_map_input=body_map_input)
     before = agent.state_dict()
     w_before = agent.body_map.w.copy()
     with agent.frozen():
         body_map_probe(agent, world, np.random.default_rng(0), cfg.p("probes.body_map"))
+        body_map_probe(agent, world, np.random.default_rng(0), cfg.p("probes.body_map"), touch_only=True)
         obs, _ = world.sense()
         agent.observe(obs)                         # even a frozen observe changes nothing
     assert np.array_equal(agent.body_map.w, w_before)
     assert _flat_equal(agent.state_dict(), before)
 
 
-def test_probe_separates_ground_truth_maps():
+@pytest.mark.parametrize("body_map_input", ["split", "joint"])
+def test_probe_separates_ground_truth_maps(body_map_input):
     """The probe must pass a region-tuned map and reject a random and a cross-region map."""
-    cfg, world, agent = _short_run(steps=3000)
+    cfg, world, agent = _short_run(steps=3000, body_map_input=body_map_input)
     P = dict(cfg.p("probes.body_map"))
     P["shuffles"] = 40
-    region, proprio = world.receptor_region, world.current_proprio()
+    region = world.receptor_region
     pos = world.receptor_positions()
     rng = np.random.default_rng(0)
+    background = agent.sense.touch.mean
 
     def unit(channels):
-        touch = np.zeros(48)
-        touch[channels] = 0.3
-        return agent.sense.transform_batch(touch[None], proprio)[0] * agent.sense.scale
+        # a unit tuned to a press on ``channels`` above the usual background, posture at its mean
+        touch = background.copy()
+        touch[channels] = np.clip(touch[channels] + 0.3, 0.0, 1.0)
+        x = agent.sense.transform_batch(touch[None], agent.sense.proprio.mean)[0] * agent.sense.scale
+        return x[:48] if agent.split else x
 
     def patch(r):
         members = np.flatnonzero(region == r)

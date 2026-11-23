@@ -351,8 +351,15 @@ class World:
             self.env.patch = (float(spec["angle"]), float(spec["half_width"]))
         self.interventions.append(entry)
 
+    def reference_posture(self) -> np.ndarray:
+        """The fixed reference posture of the skin-wave generator (limbs extended)."""
+        P = self.cfg.p("protomap.reference_posture")
+        q = np.array([P[j] for pair in [("shoulder", "elbow")] * 2 + [("hip", "knee")] * 2 for j in pair], float)
+        return np.clip(q, self.body.lo, self.body.hi)
+
     def wiring(self) -> ReflexWiring:
-        return ReflexWiring(cheek=self.skin.cheek[self.perm].copy())
+        positions = self.receptor_positions_at(self.reference_posture()) if "protomap" in self.cfg.params else None
+        return ReflexWiring(cheek=self.skin.cheek[self.perm].copy(), skin_positions=positions)
 
     # snapshots (for probes and intervention sessions) ---------------------------------
     def state_dict(self) -> dict[str, Any]:

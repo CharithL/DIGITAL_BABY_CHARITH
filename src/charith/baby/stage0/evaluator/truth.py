@@ -61,6 +61,8 @@ class ContactStats:
         self.s1 = np.zeros(48)
         self.s2 = np.zeros((48, 48))
         self.edges = np.linspace(0.0, 1.0, 101)
+        self.region_pressure_hist = np.zeros((N_REG, 100))   # pressure of touched receptors, by region
+        self.region_patch_hist = np.zeros((N_REG, 49))       # touched receptors per touched region and step
         self.wall_hist = np.zeros(100)
         self.wall_saturated = 0
         self.prev_moving: np.ndarray | None = None
@@ -121,6 +123,10 @@ class ContactStats:
         if p is None:
             return
         p = np.asarray(p, float)
+        for r in np.unique(region[active]):
+            sel = active & (region == r)
+            self.region_patch_hist[r, int(sel.sum())] += 1
+            self.region_pressure_hist[r] += np.histogram(np.clip(p[sel], 0.0, 1.0), bins=self.edges)[0]
         wall = truth.contact_source == 1
         if wall.any():
             self.wall_hist += np.histogram(np.clip(p[wall], 0.0, 1.0), bins=self.edges)[0]
@@ -204,6 +210,7 @@ class ContactStats:
             "median": _median_from_hist(self.wall_hist, self.edges),
             "saturated_share": float(self.wall_saturated / n_wall) if n_wall else float("nan"),
             "receptor_steps": n_wall}
+        res["probe_match"] = self.probe_match()
         sh = np.array(self.twitch_shares)
         res["twitch_locality"] = {"mean_share": float(sh.mean()) if sh.size else float("nan"),
                                   "median_share": float(np.median(sh)) if sh.size else float("nan"),
@@ -211,6 +218,27 @@ class ContactStats:
                                   "touching_share": float(self.touching_twitches / self.twitches) if self.twitches else float("nan"),
                                   "n_touching": int(sh.size)}
         return res
+
+    def probe_match(self) -> dict[str, Any]:
+        """The run's own contact pressure and patch size, per region (median over touched steps),
+        for probe touches that match what the body actually felt (review section 2)."""
+        counts = np.arange(49)
+        out: dict[str, Any] = {"pressure": {}, "patch": {}}
+        for k, r in enumerate(REGIONS):
+            ph = self.region_patch_hist[k]
+            if ph.sum() == 0:
+                out["pressure"][r] = float("nan")
+                out["patch"][r] = float("nan")
+                continue
+            out["pressure"][r] = _median_from_hist(self.region_pressure_hist[k], self.edges)
+            cum = np.cumsum(ph)
+            out["patch"][r] = float(counts[int(np.searchsorted(cum, cum[-1] / 2.0))])
+        allp = self.region_pressure_hist.sum(axis=0)
+        out["pressure_all"] = _median_from_hist(allp, self.edges)
+        ph = self.region_patch_hist.sum(axis=0)
+        cum = np.cumsum(ph)
+        out["patch_all"] = float(counts[int(np.searchsorted(cum, cum[-1] / 2.0))]) if cum[-1] > 0 else float("nan")
+        return out
 
     def _dp_correlation(self) -> dict[str, Any]:
         nan = float("nan")

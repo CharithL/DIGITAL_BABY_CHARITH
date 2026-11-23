@@ -11,25 +11,56 @@ from .metrics import selectivity, single_part_fraction
 
 
 def _region_touches(labels: np.ndarray, pos: np.ndarray, rng: np.random.Generator, reps: int,
-                    k: int, pressure: float) -> tuple[np.ndarray, np.ndarray]:
-    """Spatially coherent touches: a random receptor of each region plus its nearest members."""
+                    k, pressure, background: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Spatially coherent touches: a random receptor of each region plus its nearest members.
+
+    ``k`` and ``pressure`` are one value or one per region; a touch presses its patch by
+    ``pressure`` above ``background`` (the receptors' usual pressure; zero when None)."""
+    n = len(labels)
+    k = np.broadcast_to(np.asarray(k, float), (6,))
+    pressure = np.broadcast_to(np.asarray(pressure, float), (6,))
+    base = np.zeros(n) if background is None else np.clip(np.asarray(background, float), 0.0, 1.0)
     touches, lab = [], []
     for r in range(6):
         members = np.flatnonzero(labels == r)
-        kk = min(k, members.size)
+        kk = int(min(max(int(round(k[r])), 1), members.size))
         for _ in range(reps):
             c = members[rng.integers(members.size)]
             order = np.argsort(np.linalg.norm(pos[members] - pos[c], axis=1), kind="stable")
-            t = np.zeros(len(labels))
-            t[members[order[:kk]]] = pressure
+            t = base.copy()
+            idx = members[order[:kk]]
+            t[idx] = np.clip(base[idx] + pressure[r], 0.0, 1.0)
             touches.append(t)
             lab.append(r)
     return np.array(touches), np.array(lab)
 
 
-def body_map_probe(agent, world, rng: np.random.Generator, P: Mapping[str, Any]) -> dict[str, Any]:
+def probe_stimulus(P: Mapping[str, Any], match: Mapping[str, Any] | None) -> tuple[np.ndarray, np.ndarray]:
+    """Per-region patch size and pressure: the run's own medians where it touched a region,
+    else the declared defaults (``receptors``, ``pressure``)."""
+    from ..types import REGIONS
+    k = np.full(6, float(P["receptors"]))
+    p = np.full(6, float(P["pressure"]))
+    if match:
+        for i, r in enumerate(REGIONS):
+            kk, pp = match["patch"].get(r), match["pressure"].get(r)
+            if kk is not None and np.isfinite(kk) and kk >= 1:
+                k[i] = kk
+            if pp is not None and np.isfinite(pp) and pp > 0:
+                p[i] = pp
+    return k, p
+
+
+def body_map_probe(agent, world, rng: np.random.Generator, P: Mapping[str, Any],
+                   match: Mapping[str, Any] | None = None, touch_only: bool = False) -> dict[str, Any]:
     """Touch each body region in turn (motor silent, learning frozen); selectivity vs. a
     shuffled-label null that keeps the receptor count of every region.
+
+    Probe touches match the run (review section 2): each region's patch size and pressure are
+    the run's own medians (``match``, from ``ContactStats.probe_match``), pressed on top of the
+    receptors' running-mean pressure, so a constantly pressed back is not "released" by every
+    stimulus. For the joint map posture is held at its running mean, and ``touch_only`` scores the
+    touch weights alone, so posture cannot decide the result.
 
     Responses a_j = exp(-||x - w_j||^2 / sigma2) with a scale-free width, sigma2 = sigma_scale x
     the median squared distance of the real-label stimuli (used for the null too). Validated on
@@ -37,19 +68,20 @@ def body_map_probe(agent, world, rng: np.random.Generator, P: Mapping[str, Any])
     rejects random and cross-region maps; a fixed width saturates and does neither."""
     region = world.receptor_region
     pos = world.receptor_positions()
-    proprio = world.current_proprio()
-    reps, k, pressure = int(P["repetitions"]), int(P["receptors"]), float(P["pressure"])
+    reps = int(P["repetitions"])
+    k, pressure = probe_stimulus(P, match)
+    background = agent.sense.touch.mean
     thr = float(P["si_threshold"])
-    touches, lab = _region_touches(region, pos, rng, reps, k, pressure)
-    D = agent.body_map_distances(touches, proprio)
+    touches, lab = _region_touches(region, pos, rng, reps, k, pressure, background)
+    D = agent.body_map_distances(touches, None, touch_only=touch_only)
     sigma2 = float(P["sigma_scale"]) * float(np.median(D))
     si, pref = selectivity(np.exp(-D / sigma2), lab)
     frac = single_part_fraction(si, thr)
     null = []
     for _ in range(int(P["shuffles"])):
         shuffled = rng.permutation(region)
-        ts, ls = _region_touches(shuffled, pos, rng, reps, k, pressure)
-        si_s, _ = selectivity(np.exp(-agent.body_map_distances(ts, proprio) / sigma2), ls)
+        ts, ls = _region_touches(shuffled, pos, rng, reps, k, pressure, background)
+        si_s, _ = selectivity(np.exp(-agent.body_map_distances(ts, None, touch_only=touch_only) / sigma2), ls)
         null.append(single_part_fraction(si_s, thr))
     null = np.array(null)
     return {
@@ -58,7 +90,7 @@ def body_map_probe(agent, world, rng: np.random.Generator, P: Mapping[str, Any])
         "p_value": float((1 + np.sum(null >= frac)) / (1 + null.size)),
         "beats_null": bool(frac > np.quantile(null, 0.95)),
         "selective_units_by_region": np.bincount(pref[si > thr], minlength=6).tolist(),
-        "sigma2": sigma2,
+        "sigma2": sigma2, "patch": k.tolist(), "pressure": pressure.tolist(),
     }
 
 
@@ -68,9 +100,10 @@ def maturation_probe(agent, world, rng: np.random.Generator, P: Mapping[str, Any
     burst probability: share of stimuli activating more than half the units (peak > threshold);
     specificity: share of the time-averaged activity in units preferring the stimulated region;
     latency: settling steps to peak total activity; persistence: last / peak total activity."""
-    region, pos, proprio = world.receptor_region, world.receptor_positions(), world.current_proprio()
-    touches, lab = _region_touches(region, pos, rng, int(P["repetitions"]), int(P["receptors"]), float(P["pressure"]))
-    trace = agent.body_map_settling(touches, proprio)
+    region, pos = world.receptor_region, world.receptor_positions()
+    touches, lab = _region_touches(region, pos, rng, int(P["repetitions"]), int(P["receptors"]), float(P["pressure"]),
+                                   agent.sense.touch.mean)
+    trace = agent.body_map_settling(touches, None)
     if trace is None:
         return {}
     reg = agent.body_sheet.lateral.regime(trace)

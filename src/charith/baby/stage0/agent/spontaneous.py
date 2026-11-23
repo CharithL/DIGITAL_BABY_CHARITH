@@ -1,4 +1,12 @@
-"""Internal (retinal-like) waves: a 16 x 16 excitable sheet in the visual pathway only.
+"""Spontaneous waves: retinal-like waves for the visual pathway (S7) and skin waves for touch.
+
+``SkinWaves`` (``touch_protomap``; review section 2): in mice a coarse body map forms from
+spontaneous thalamic waves before any sensory input (Anton-Bolanos et al. 2019). A wave starts
+at a random receptor and spreads by distance along the skin in a fixed reference posture. The
+generator is built from receptor skin positions only (a bias); it never receives segment or
+region ids, and the learner still sees anonymous channels.
+
+Internal (retinal-like) waves: a 16 x 16 excitable sheet in the visual pathway only.
 
 Cells are at rest, active (``active_steps``) or refractory (``refractory_steps``). Sparse random
 nucleation; a resting cell activates with probability ``propagation`` when at least ``threshold``
@@ -23,6 +31,64 @@ from scipy.signal import convolve2d
 
 from ..config import Stage0Config
 from ..seeds import rng_state, set_rng_state
+
+
+class SkinWaves:
+    """Travelling fronts over the skin: receptor i is active while the front, a ring of radius
+    ``speed x tau`` around the wave's origin, passes its distance from the origin.
+
+        a_i(tau) = amplitude * exp(-(d_io - speed * tau)^2 / (2 width^2))   (zero below ``cutoff``)
+
+    A wave dies once the front passes ``max_radius``; a silent gap (``gap`` steps) follows.
+    Distances are Euclidean in the reference posture, where the limbs are extended, so they
+    approximate distance along the skin."""
+
+    def __init__(self, positions: np.ndarray, P: Mapping[str, Any], rng: np.random.Generator):
+        pos = np.asarray(positions, float)
+        if pos.ndim != 2 or pos.shape[1] != 2:
+            raise ValueError("SkinWaves takes (n, 2) receptor positions and nothing else")
+        self.d = np.linalg.norm(pos[:, None, :] - pos[None, :, :], axis=-1)
+        self.n = len(pos)
+        self.speed = float(P["speed"])
+        self.width = float(P["width"])
+        self.max_radius = float(P["max_radius"])
+        self.gap = tuple(int(v) for v in P["gap"])
+        self.amplitude = float(P["amplitude"])
+        self.cutoff = float(P["cutoff"])
+        self.rng = rng
+        self.origin = -1
+        self.tau = 0
+        self.wait = self._gap()
+        self.waves = 0
+
+    def _gap(self) -> int:
+        return int(self.rng.integers(self.gap[0], self.gap[1] + 1))
+
+    def step(self) -> np.ndarray:
+        """Activity (n,) of the receptors at this step, in [0, amplitude]."""
+        if self.origin < 0:
+            if self.wait > 0:
+                self.wait -= 1
+                return np.zeros(self.n)
+            self.origin = int(self.rng.integers(self.n))
+            self.tau = 0
+            self.waves += 1
+        r = self.speed * self.tau
+        a = self.amplitude * np.exp(-(self.d[self.origin] - r) ** 2 / (2.0 * self.width ** 2))
+        a[a < self.cutoff] = 0.0
+        self.tau += 1
+        if r >= self.max_radius:
+            self.origin = -1
+            self.wait = self._gap()
+        return a
+
+    def state_dict(self) -> dict[str, Any]:
+        return {"origin": self.origin, "tau": self.tau, "wait": self.wait, "waves": self.waves,
+                "rng": rng_state(self.rng)}
+
+    def load_state_dict(self, s: Mapping[str, Any]) -> None:
+        self.origin, self.tau, self.wait, self.waves = (int(s[k]) for k in ("origin", "tau", "wait", "waves"))
+        set_rng_state(self.rng, s["rng"])
 
 
 class RetinalWaves:

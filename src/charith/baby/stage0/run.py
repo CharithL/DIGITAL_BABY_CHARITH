@@ -26,6 +26,9 @@ def run_stage0(cfg: Stage0Config, seed: int, out_dir: str | os.PathLike,
     obs, truth = world.reset()
     agent = Stage0Agent(cfg, seeds.subtree("agent"), wiring=world.wiring())
     evaluator = Evaluator(cfg, seeds.subtree("evaluator"), log)
+    waves = agent.wave_phase()                   # touch_protomap: early active sleep, before movement
+    if waves:
+        log.event(0, "wave_phase", steps=waves, waves=agent.skin_waves.waves)
     agent.observe(obs)
     evaluator.start(agent, world, truth)
     for t in range(cfg.total_steps):

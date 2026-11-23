@@ -8,6 +8,8 @@ self_contact: true
 twitches: true
 weak_early_muscle: true
 body_map: true
+body_map_input: split             # split: touch map (48 channels, like 3b) + position map (16, like 3a) | joint
+touch_protomap: true              # spontaneous skin waves before movement (Anton-Bolanos et al. 2019)
 homeostasis: true
 three_factor: true
 surprise_modulation: false
@@ -174,6 +176,16 @@ params:
     lambda_usage: 4.0         # usage homeostasis (additive); 100 turns learning into round-robin
     usage_beta: 0.001
     drive_sigma2: 2.0         # feedforward drive exp(-||x - w||^2 / sigma2)
+    touch_gate: 0.05          # touch learns only when some receptor is this far from its running mean (pressure units)
+  protomap:                   # touch_protomap: skin waves in an early active-sleep phase before movement starts
+    steps: 5000               # wave phase length (100 s); the touch map at its end is the waves-only map
+    reference_posture: {shoulder: 0.0, elbow: 0.0, hip: -1.2, knee: 0.0}   # limbs extended: distance ~ along the skin
+    speed: 0.25               # front speed, arena units per step
+    width: 0.5                # front thickness (Gaussian sd), arena units
+    max_radius: 2.0           # a wave dies out at this distance from its origin
+    gap: [4, 12]              # silent steps between waves
+    amplitude: 0.5            # activity of a receptor on the front (pressure-like units)
+    cutoff: 0.05              # activity below this is zero (as the receptor threshold)
   modulator:
     state_gain: {active_sleep: 1.0, quiet_rest: 0.2, wake_like: 0.5}
     kappa: 1.0                # used only when surprise_modulation is on

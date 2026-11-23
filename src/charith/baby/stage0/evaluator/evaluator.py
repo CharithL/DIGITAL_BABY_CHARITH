@@ -107,14 +107,41 @@ class Evaluator:
     def probe_due(self, t: int) -> bool:
         return self.probe_every > 0 and t > 0 and (t + 1) % self.probe_every == 0
 
+    def _body_map_probes(self, agent, world) -> dict[str, Any]:
+        """S3 probes with touches matched to the run's own contact statistics; the joint map is
+        also scored on its touch weights alone."""
+        P = self.cfg.p("probes.body_map")
+        match = self.contacts.probe_match()
+        out = {"body_map": body_map_probe(agent, world, self.rng, P, match)}
+        if not agent.split:
+            out["body_map_touch_only"] = body_map_probe(agent, world, self.rng, P, match, touch_only=True)
+        return out
+
+    @staticmethod
+    def _touch_learning(agent) -> dict[str, Any]:
+        wins, steps = agent.touch_wins, max(int(agent.touch_steps), 1)
+        return {"touch_steps": int(agent.touch_steps), "n_units": int(wins.size),
+                "units_winning": int(np.sum(wins > 0)), "units_winning_1pct": int(np.sum(wins >= 0.01 * steps))}
+
     def _probe_battery(self, t: int, agent, world) -> dict[str, Any]:
         result: dict[str, Any] = {"t": int(t), "age": float(agent.age)}
         if agent.body_map is not None:
-            result["body_map"] = body_map_probe(agent, world, self.rng, self.cfg.p("probes.body_map"))
+            result.update(self._body_map_probes(agent, world))
             if agent.body_sheet.lateral is not None:
                 result["maturation"] = maturation_probe(agent, world, self.rng, self.cfg.p("probes.body_map"))
             result["twitch"] = twitch_probe(agent, world, self.cfg.p("probes.twitch"))
+            result["touch_learning"] = self._touch_learning(agent)
         return result
+
+    def _wave_phase_probes(self, agent, world) -> dict[str, Any]:
+        """The waves-only map (state at the end of the wave phase), probed with the same stimuli."""
+        if agent.wave_state is None:
+            return {}
+        with agent.frozen():
+            agent.load_state_dict(agent.wave_state)
+            out = self._body_map_probes(agent, world)
+            out["touch_learning"] = self._touch_learning(agent)
+        return out
 
     def run_probes(self, t: int, agent, world) -> None:
         result = self._probe_battery(t, agent, world)
@@ -127,14 +154,25 @@ class Evaluator:
     def finish(self, agent, world) -> dict[str, Any]:
         with agent.frozen():
             final = self._probe_battery(self.cfg.total_steps, agent, world)
+        wave = self._wave_phase_probes(agent, world)
+        if wave:
+            final["wave_phase"] = wave
         self.log_.event(self.cfg.total_steps, "probe", name="final")
         if agent.body_map is not None:   # enough to recompute any body-map probe offline
             sense = agent.sense.state_dict()
-            save_npz(self.log_.dir / "final_maps.npz", {
+            maps = {
                 "body_map_w": agent.body_map.w, "touch_mean": sense["touch"]["mean"],
                 "touch_var": sense["touch"]["var"], "proprio_mean": sense["proprio"]["mean"],
                 "proprio_var": sense["proprio"]["var"], "receptor_region": world.receptor_region,
-                "receptor_positions": world.receptor_positions(), "probe_proprio": world.current_proprio()})
+                "receptor_positions": world.receptor_positions(), "probe_proprio": world.current_proprio(),
+                "touch_wins": agent.touch_wins}
+            if agent.position_map is not None:
+                maps["position_map_w"] = agent.position_map.w
+            if agent.wave_state is not None:
+                maps["wave_body_map_w"] = agent.wave_state["body_map"]["w"]
+                maps["wave_touch_mean"] = agent.wave_state["sense"]["touch"]["mean"]
+                maps["wave_touch_var"] = agent.wave_state["sense"]["touch"]["var"]
+            save_npz(self.log_.dir / "final_maps.npz", maps)
         metrics: dict[str, Any] = {
             "steps": self.cfg.total_steps, "environment": self.cfg.environment,
             "contacts": self.contacts.summary(), "motor": self.motor.summary(self.cfg.dt_ms / 1000.0),

@@ -26,6 +26,7 @@ CONDITIONS_YAML = CONFIG_DIR / "conditions.yaml"
 CHOICES: dict[str, tuple[str, ...]] = {
     "environment": ("womb", "womb_rigid", "bed", "open"),
     "contact_model": ("continuous", "collision"),
+    "body_map_input": ("split", "joint"),
     "temporal_memory": ("delays", "reservoir"),
     "wave_structure": ("real", "noise", "spatial_shuffle", "temporal_shuffle"),
     "prenatal_filter": ("waveform", "envelope", "none"),
@@ -64,6 +65,8 @@ class Stage0Config:
     twitches: bool = True              # False = matched-budget continuous movement
     weak_early_muscle: bool = True
     body_map: bool = True
+    body_map_input: str = "split"      # split: touch map (3b) + position map (3a) | joint: one map on both
+    touch_protomap: bool = True        # spontaneous skin waves before movement shape a coarse touch map
     homeostasis: bool = True
     three_factor: bool = True
     surprise_modulation: bool = False  # switched on only after S5 passes

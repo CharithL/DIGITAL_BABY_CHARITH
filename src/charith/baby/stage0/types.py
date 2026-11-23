@@ -73,12 +73,18 @@ class Truth:               # world/ and evaluator/ only
 
 @dataclass(frozen=True)
 class ReflexWiring:
-    """Innate brainstem wiring of the body (not learned, not Truth).
+    """Innate wiring of the body (not learned, not Truth).
 
     ``cheek`` marks the touch channels the rooting reflex arc is anatomically wired to. Only
     the orienting readout uses it; no learner receives it.
+
+    ``skin_positions`` are the receptors' positions on the skin in a fixed reference posture
+    (observation channel order), a bias the guide allows ("receptor positions"). Only the skin
+    wave generator of ``touch_protomap`` uses them. There are deliberately no segment or region
+    ids here: the learner still sees anonymous channels.
     """
     cheek: np.ndarray  # (48,) bool, observation channel order
+    skin_positions: np.ndarray | None = None   # (48, 2) float, observation channel order
 
 
 @dataclass(frozen=True)

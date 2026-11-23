@@ -3,6 +3,12 @@
 Inside ``observe`` the raw sensory vector reaches the body map before attribution runs, and
 attribution never attenuates what the maps learn from. ``frozen()`` stops all learning and
 restores the complete state afterwards, so probes leave every weight bit-identical.
+
+Body map (review section 2): with ``body_map_input: split`` a touch map (48 channels) and a
+position map (16 channels) learn side by side; with ``joint`` one map learns on all 64. Touch
+learning is gated by centred touch activity (``body_map.touch_gate``). With ``touch_protomap``
+an early active-sleep phase of spontaneous skin waves runs before movement starts
+(``wave_phase``); the complete state at its end is kept as the waves-only baseline.
 """
 from __future__ import annotations
 
@@ -17,12 +23,14 @@ import yaml
 from ..agent.clock import Clock
 from ..agent.frontends import BodySense
 from ..agent.motor import MotorGenerator
+from ..agent.spontaneous import SkinWaves
 from ..config import Stage0Config
 from ..seeds import SeedTree
 from ..state import flatten, unflatten
-from ..types import N_SENSE, STATES, AgentOutputs, MotorCommand, Observation, ReflexWiring
+from ..types import (N_PROPRIO, N_SENSE, N_TOUCH, STATES, AgentOutputs, MotorCommand, Observation,
+                     ReflexWiring)
 from .attribution import Attribution, OrientingReadout
-from .body_map import BodyMap, SheetLearner
+from .body_map import BodyMap, SheetLearner, make_map
 from .maturation import LateralDynamics, Maturation
 from .modulator import Modulator
 from .predictor import ForwardModel
@@ -40,13 +48,33 @@ class Stage0Agent:
         self.maturation = Maturation(cfg)
         self.modulator = Modulator(cfg)
         self.sense = BodySense(cfg)
-        self.body_map = BodyMap(cfg, seeds.child("body_map")) if cfg.body_map else None
+        self.split = cfg.body_map_input == "split"
+        self.body_map = None          # the map the S3 probe tests: touch map (split) or joint map
+        self.position_map = None
         self.body_sheet = None
-        if self.body_map is not None:
-            lateral = (LateralDynamics(self.body_map.rows, self.body_map.cols, cfg.p("lateral"))
-                       if cfg.lateral_dynamics else None)
-            self.body_sheet = SheetLearner(self.body_map, self.maturation, "touch", lateral,
-                                           float(cfg.p("lateral.drive_kappa")))
+        self.position_sheet = None
+        if cfg.body_map:
+            rows, cols = (int(v) for v in cfg.p("body_map.sheet"))
+            lateral = (LateralDynamics(rows, cols, cfg.p("lateral")) if cfg.lateral_dynamics else None)
+            kappa = float(cfg.p("lateral.drive_kappa"))
+            if self.split:
+                self.body_map = make_map(cfg, N_TOUCH, seeds.child("body_map"))
+                self.position_map = make_map(cfg, N_PROPRIO, seeds.child("position_map"))
+                self.position_sheet = SheetLearner(self.position_map, self.maturation, "touch", lateral, kappa)
+            else:
+                self.body_map = BodyMap(cfg, seeds.child("body_map"))
+            self.body_sheet = SheetLearner(self.body_map, self.maturation, "touch", lateral, kappa)
+        self.touch_gate = float(cfg.p("body_map.touch_gate"))
+        self.touch_dims = np.arange(N_SENSE) < N_TOUCH
+        n_units = self.body_map.n if self.body_map is not None else 0
+        self.touch_wins = np.zeros(n_units, np.int64)      # winners on gated (touch) learning steps
+        self.touch_steps = 0
+        self.skin_waves = None
+        if (cfg.touch_protomap and self.body_map is not None and wiring is not None
+                and wiring.skin_positions is not None):
+            self.skin_waves = SkinWaves(wiring.skin_positions, cfg.p("protomap"), seeds.child("protomap"))
+        self.wave_steps = 0
+        self.wave_state: dict[str, Any] | None = None      # complete state at the end of the wave phase
         self.predictor = ForwardModel(cfg, seeds.child("predictor")) if cfg.forward_model else None
         self.attribution = Attribution(cfg) if (cfg.attribution and cfg.forward_model) else None
         self.orienting = OrientingReadout(cfg, wiring.cheek if wiring is not None else None)
@@ -61,9 +89,55 @@ class Stage0Agent:
         self.obs_index = -1
         self.n_observed = 0
         self.last_z = np.zeros(N_SENSE)
-        self.bm_activity = np.zeros(self.body_map.n if self.body_map else 0)
+        self.bm_activity = np.zeros(n_units)
         self.bm_winner = -1
+        self.pm_activity = np.zeros(self.position_map.n if self.position_map is not None else 0)
+        self.pm_winner = -1
         self._frozen = False
+
+    # the body maps ------------------------------------------------------------------------
+    def touch_active(self, touch: np.ndarray) -> bool:
+        """The touch gate: some receptor is more than ``touch_gate`` from its running mean."""
+        return bool(np.max(np.abs(np.asarray(touch, float) - self.sense.touch.mean)) > self.touch_gate)
+
+    def _map_step(self, z: np.ndarray, M: float, age: float, gate: bool, learn: bool,
+                  with_proprio: bool = True) -> None:
+        x = z * self.sense.scale
+        if self.split:
+            self.bm_winner, self.bm_activity = self.body_sheet.step(x[:N_TOUCH], M, age, learn=learn and gate)
+            if with_proprio:
+                self.pm_winner, self.pm_activity = self.position_sheet.step(x[N_TOUCH:], M, age, learn=learn)
+        else:
+            if with_proprio:
+                dims = None if gate else ~self.touch_dims     # position weights learn on every step
+            else:
+                dims = self.touch_dims                        # wave phase: no position input exists
+            self.bm_winner, self.bm_activity = self.body_sheet.step(
+                x, M, age, learn=learn and (gate or with_proprio), dims=dims)
+        if learn and gate:
+            self.touch_wins[self.bm_winner] += 1
+            self.touch_steps += 1
+
+    def wave_phase(self) -> int:
+        """Early active sleep before movement: spontaneous skin waves drive the touch pathway.
+
+        Only the touch normaliser and the touch map (or the touch weights of the joint map) learn;
+        there is no movement, no position input and no prediction. Returns the number of steps."""
+        if self.skin_waves is None or self.wave_steps:
+            return 0
+        n = int(self.cfg.p("protomap.steps"))
+        M = self.modulator.gain(STATES[0], 0.0)
+        clip = self.sense.clip
+        no_proprio = np.zeros(N_PROPRIO)
+        for _ in range(n):
+            touch = self.skin_waves.step()
+            gate = self.touch_active(touch)
+            zt = np.clip(self.sense.touch.transform(touch), -clip, clip)
+            self.sense.touch.update(touch)
+            self._map_step(np.concatenate([zt, no_proprio]), M, 0.0, gate, learn=True, with_proprio=False)
+        self.wave_steps = n
+        self.wave_state = copy.deepcopy(self.state_dict())
+        return n
 
     # the step ---------------------------------------------------------------------------
     def act(self, state: str, age: float) -> MotorCommand:
@@ -81,13 +155,13 @@ class Stage0Agent:
             raise TypeError("Stage0Agent.observe accepts only an Observation")
         self.obs_index += 1
         z = self.sense.transform(obs.touch, obs.proprio)
+        gate = self.touch_active(obs.touch)
         if not self._frozen:
             self.sense.update(obs.touch, obs.proprio)
         self.last_z = z
         if self.body_map is not None:
             M = self.modulator.gain(self.state, self.surprise)
-            self.bm_winner, self.bm_activity = self.body_sheet.step(z * self.sense.scale, M, self.age,
-                                                                    learn=not self._frozen)
+            self._map_step(z, M, self.age, gate, learn=not self._frozen)
         if self.predictor is not None:
             out = self.predictor.observe(z, self.obs_index, learn=not self._frozen)
             if "motor_evidence" in out:
@@ -118,12 +192,24 @@ class Stage0Agent:
                                     "bm_winner": self.bm_winner, **self.errors})
 
     # read-only access for probes ----------------------------------------------------------
-    def body_map_distances(self, touch: np.ndarray, proprio: np.ndarray) -> np.ndarray:
-        """Squared distances (n, units) of touch patterns (n, 48) at one posture (16,)."""
-        Z = self.sense.transform_batch(np.atleast_2d(np.asarray(touch, float)), np.asarray(proprio, float))
-        return self.body_map.distances_batch(Z * self.sense.scale)
+    def body_map_distances(self, touch: np.ndarray, proprio: np.ndarray | None = None,
+                           touch_only: bool = False) -> np.ndarray:
+        """Squared distances (n, units) of touch patterns (n, 48) to the probed map's units.
 
-    def body_map_settling(self, touch: np.ndarray, proprio: np.ndarray, age: float | None = None) -> np.ndarray | None:
+        Split: the touch map (posture plays no part). Joint: posture ``proprio`` (16,), or held at
+        its running mean when None; ``touch_only`` scores the touch weights alone."""
+        T = np.atleast_2d(np.asarray(touch, float))
+        P = self.sense.proprio.mean if proprio is None else np.asarray(proprio, float)
+        Z = self.sense.transform_batch(T, P) * self.sense.scale
+        if self.split:
+            return self.body_map.distances_batch(Z[:, :N_TOUCH])
+        if touch_only:
+            X, W = Z[:, :N_TOUCH], self.body_map.w[:, :N_TOUCH]
+            return np.sum(X ** 2, axis=1)[:, None] + np.sum(W ** 2, axis=1)[None, :] - 2.0 * X @ W.T
+        return self.body_map.distances_batch(Z)
+
+    def body_map_settling(self, touch: np.ndarray, proprio: np.ndarray | None = None,
+                          age: float | None = None) -> np.ndarray | None:
         """Settling traces (S, n, units) of touch patterns at this (or a given) age; None without E/I."""
         if self.body_sheet is None or self.body_sheet.lateral is None:
             return None
@@ -151,13 +237,19 @@ class Stage0Agent:
             "agent": {"state": self.state, "age": self.age, "surprise": self.surprise,
                       "efference": self.efference.copy(), "n_observed": self.n_observed,
                       "last_z": self.last_z.copy(), "bm_activity": self.bm_activity.copy(),
-                      "bm_winner": self.bm_winner, "obs_index": self.obs_index,
+                      "bm_winner": self.bm_winner, "pm_activity": self.pm_activity.copy(),
+                      "pm_winner": self.pm_winner, "obs_index": self.obs_index,
                       "motor_evidence": self.motor_evidence, "residual": self.residual,
                       "errors": dict(self.errors), "p": [self.p_self, self.p_unexplained, self.p_uncertain],
-                      "orient": self.orient},
+                      "orient": self.orient, "touch_wins": self.touch_wins.copy(),
+                      "touch_steps": self.touch_steps, "wave_steps": self.wave_steps},
         }
         if self.body_map is not None:
             s["body_map"] = self.body_map.state_dict()
+        if self.position_map is not None:
+            s["position_map"] = self.position_map.state_dict()
+        if self.skin_waves is not None:
+            s["skin_waves"] = self.skin_waves.state_dict()
         if self.predictor is not None:
             s["predictor"] = self.predictor.state_dict()
         return s
@@ -174,14 +266,23 @@ class Stage0Agent:
         self.last_z = np.array(a["last_z"], float)
         self.bm_activity = np.array(a["bm_activity"], float)
         self.bm_winner = int(a["bm_winner"])
+        self.pm_activity = np.array(a["pm_activity"], float)
+        self.pm_winner = int(a["pm_winner"])
         self.obs_index = int(a["obs_index"])
         self.motor_evidence = float(a["motor_evidence"])
         self.residual = float(a["residual"])
         self.errors = {k: float(v) for k, v in dict(a["errors"]).items()}
         self.p_self, self.p_unexplained, self.p_uncertain = (float(v) for v in a["p"])
         self.orient = float(a["orient"])
+        self.touch_wins = np.array(a["touch_wins"], np.int64)
+        self.touch_steps = int(a["touch_steps"])
+        self.wave_steps = int(a["wave_steps"])
         if self.body_map is not None:
             self.body_map.load_state_dict(s["body_map"])
+        if self.position_map is not None:
+            self.position_map.load_state_dict(s["position_map"])
+        if self.skin_waves is not None:
+            self.skin_waves.load_state_dict(s["skin_waves"])
         if self.predictor is not None:
             self.predictor.load_state_dict(s["predictor"])
 
@@ -193,6 +294,8 @@ class Stage0Agent:
         arrays["meta/seed_names"] = np.array("/".join(self.seeds._names))
         if self.wiring is not None:
             arrays["meta/wiring_cheek"] = self.wiring.cheek
+            if self.wiring.skin_positions is not None:
+                arrays["meta/wiring_skin_positions"] = self.wiring.skin_positions
         save_npz(path, arrays)
 
     @classmethod
@@ -204,7 +307,11 @@ class Stage0Agent:
         seeds = SeedTree(int(arrays["meta/seed_root"]))
         for name in filter(None, str(arrays["meta/seed_names"]).split("/")):
             seeds = seeds.subtree(name)
-        wiring = ReflexWiring(arrays["meta/wiring_cheek"].astype(bool)) if "meta/wiring_cheek" in arrays else None
+        wiring = None
+        if "meta/wiring_cheek" in arrays:
+            pos = arrays.get("meta/wiring_skin_positions")
+            wiring = ReflexWiring(arrays["meta/wiring_cheek"].astype(bool),
+                                  None if pos is None else np.array(pos, float))
         agent = cls(cfg, seeds, wiring=wiring)
         agent.load_state_dict(unflatten({k[len("state/"):]: v for k, v in arrays.items()
                                          if k.startswith("state/")}))

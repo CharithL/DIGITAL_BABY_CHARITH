@@ -56,6 +56,7 @@ def _session(n_self=60, n_ext=12, seed=0):
     rec["state"] = np.array(["active_sleep"] * T, dtype=object)
     self_idx = rng.choice(np.arange(10, 1000, 4), n_self, replace=False)
     rec["onset_self"][self_idx] = True
+    rec["moving"][self_idx] = True               # self-made: a motor command at the onset
     rec["E"][self_idx] += 3.0
     ext_idx = np.arange(1100, 1100 + 30 * n_ext, 30)
     for i in ext_idx:
@@ -69,10 +70,20 @@ def test_attribution_metrics_balance_self_and_external_events():
     m = attribution_metrics(rec, rng=np.random.default_rng(1))
     assert m["n_events"]["self_contact"] == 60 and m["n_events"]["external_touch"] == 12
     assert m["n_balanced"] == 12 and m["ece_base_rate"] == 0.5
-    assert abs(m["unbalanced_base_rate"] - 60 / 72) < 1e-9
+    n = m["n_events"]
+    n_self = n["self_contact"] + n["own_movement"]
+    assert abs(m["unbalanced_base_rate"] - n_self / (n_self + n["external_touch"] + n["passive_movement"])) < 1e-9
     assert set(m["auc_by_type"]) == {"passive_movement", "delayed_feedback", "omitted_contact", "external_touch", "mixed"}
     assert m["auc_by_type"]["external_touch"] > 0.8
     assert "delayed_feedback" in session_events(rec) and "omitted_contact" in session_events(rec)
+
+
+def test_a_contact_without_a_recent_motor_command_is_drift_not_self():
+    rec = _session(n_self=0, n_ext=0)
+    rec["onset_self"][[100, 400]] = True
+    rec["moving"][98] = True                     # a command two steps before the first onset only
+    ev = session_events(rec)
+    assert ev["self_contact"].tolist() == [100] and ev["drift_contact"].tolist() == [400]
 
 
 def test_balanced_thresholds_never_call_self_when_the_twin_predicts_better():

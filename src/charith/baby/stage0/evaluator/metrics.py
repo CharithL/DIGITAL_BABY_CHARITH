@@ -65,7 +65,7 @@ def window_max(x: np.ndarray, idx: np.ndarray, width: int) -> np.ndarray:
     return np.array(out)
 
 
-def session_events(rec: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+def session_events(rec: dict[str, np.ndarray], window: int = 3) -> dict[str, np.ndarray]:
     """Onset indices of self-generated and externally imposed events in an intervention session.
 
     * self contact: a new wall/self contact with no intervention active;
@@ -74,15 +74,24 @@ def session_events(rec: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     * own movement: a motor command starts after a still step, no intervention active;
     * passive movement: the first step of a passive displacement;
     * delayed feedback: a new wall/self contact during a delayed-feedback window (self-made, late);
-    * omitted contact: an own movement starting while a patch of the wall is removed.
-    """
+    * omitted contact: an own movement starting while a patch of the wall is removed;
+    * drift contact: a new wall contact with no motor command in the last ``window`` steps (the
+      drifting womb wall made it, not the body); reported, never counted as self.
+
+    A self contact needs a motor command in the last ``window`` steps, as the S4 self-generated
+    onsets do (change log 30)."""
     label = rec["label"]
     none = label == ""
     started = np.r_[True, label[1:] != label[:-1]]
     moving = rec["moving"].astype(bool)
     move_onset = moving & np.r_[True, ~moving[:-1]]
+    moved = moving.copy()
+    for k in range(1, window):
+        moved[k:] |= moving[:-k]
+    onset_self = rec["onset_self"].astype(bool)
     return {
-        "self_contact": np.flatnonzero(rec["onset_self"] & none),
+        "self_contact": np.flatnonzero(onset_self & none & moved),
+        "drift_contact": np.flatnonzero(onset_self & none & ~moved),
         "external_touch": np.flatnonzero(rec["onset_ext"] & (label == "external_touch")),
         "mixed": np.flatnonzero(rec["onset_ext"] & (label == "external_touch_during_movement")),
         "own_movement": np.flatnonzero(move_onset & none),
@@ -131,6 +140,7 @@ def attribution_metrics(rec: dict[str, np.ndarray], window: int = 3,
         "auc_movement": roc_auc(keep(score["own_movement"]), keep(score["passive_movement"])),
         "auc_mixed_vs_external": roc_auc(keep(score["mixed"]), keep(score["external_touch"])),
         "auc_by_type": {k: roc_auc(keep(self_E), keep(score[k])) for k in PER_TYPE},
+        "auc_self_vs_drift_contact": roc_auc(keep(self_E), keep(score["drift_contact"])),
         "mean_E": {k: float(np.nanmean(v)) if v.size else float("nan") for k, v in score.items()},
         "mean_p_self": {k: float(np.nanmean(v)) if v.size else float("nan") for k, v in pself.items()},
     }

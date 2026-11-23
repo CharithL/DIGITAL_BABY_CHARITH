@@ -1,0 +1,9 @@
+# Attribution thresholds fitted 2026-11-22 on calibration seeds only (method: balanced).
+# Sessions: FULL_seed101 (seed 101), FULL_seed102 (seed 102), FULL_seed103 (seed 103)
+# Youden J on calibration events: 0.218
+params:
+  attribution:
+    s_E: 9.837983798582204
+    s_R: 0.9991434619596946
+    tau_E: 1.5526043102692455
+    tau_R: 5.5190692279013955

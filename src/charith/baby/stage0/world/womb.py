@@ -65,6 +65,11 @@ class Environment:
         p = min(max(float(progress), 0.0), 1.0)
         self.cramp = self.cramp_range[0] + (self.cramp_range[1] - self.cramp_range[0]) * p
 
+    def set_scale(self, scale: float) -> None:
+        """Wall scale s(g) of the realistic schedule (``wall_scale``); continuous model only."""
+        if self.continuous:
+            self.cramp = float(scale)
+
     def set_frame(self, offset: np.ndarray, angle: float) -> None:
         self.offset = np.asarray(offset, float).copy()
         self.angle = float(angle)
@@ -112,6 +117,25 @@ class Environment:
         if self.soft:
             return _clip(depth / self.full_depth, 0.0, 1.0)
         return (depth > -self.rigid_tol).astype(float)
+
+
+def wall_scale(week: float, P_space: Mapping) -> float:
+    """Wall scale s(g) (change log 35): the cube root of (fluid + fetus) / fetus volume, each
+    interpolated piecewise linearly in gestational week, mapped linearly so s(24) and s(40) take
+    the declared end values (1.0, the S1 room, and 0.92, the fitted end, entry 24)."""
+    def ratio(g: float) -> float:
+        fluid = float(np.interp(g, P_space["fluid"]["weeks"], P_space["fluid"]["litres"]))
+        fetus = float(np.interp(g, P_space["fetus"]["weeks"], P_space["fetus"]["litres"]))
+        return ((fluid + fetus) / fetus) ** (1.0 / 3.0)
+    s0, s1 = (float(v) for v in P_space["scale"])
+    r0, r1 = ratio(24.0), ratio(40.0)
+    return s0 + (ratio(float(week)) - r0) * (s1 - s0) / (r1 - r0)
+
+
+def tightness(week: float, P_space: Mapping) -> float:
+    """0 at 24 weeks, 1 at 40 weeks: how far the womb has tightened, from s(g)."""
+    s0, s1 = (float(v) for v in P_space["scale"])
+    return (s0 - wall_scale(week, P_space)) / (s0 - s1)
 
 
 def make_environment(name: str, params: Mapping, contact_model: str = "collision") -> Environment:

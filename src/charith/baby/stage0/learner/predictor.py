@@ -113,6 +113,7 @@ class LinearPredictor:
         self.updates = {d: 0 for d in horizons}
         self.slice_n = [sl.stop - sl.start for sl in modality_slices]
         self._buf = np.empty((n_s, features.dim))        # the outer-product update, written in place
+        self.last_pred: dict[int, np.ndarray] = {}       # the predictions made at the latest step (read-only)
 
     def predict(self, target_index: int) -> dict[int, np.ndarray]:
         """Queue predictions of s at target_index - 1 + d for every horizon d."""
@@ -124,7 +125,23 @@ class LinearPredictor:
             self.queue[d].append((target_index - 1 + d, phi, s_hat))
             self.queue_pp[d].append(pp)
             out[d] = s_hat
+        self.last_pred = out
         return out
+
+    def reset_context(self) -> None:
+        """Forget short-term context (queued predictions, delay lines or reservoir state); the
+        readouts and residual variances are kept. Used when time jumps between segments."""
+        for d in self.horizons:
+            self.queue[d].clear()
+            self.queue_pp[d].clear()
+        f = self.f
+        if isinstance(f, DelayFeatures):
+            f.s_hist = np.zeros_like(f.s_hist)
+            f.a_hist = np.zeros_like(f.a_hist)
+        else:
+            f.z = np.zeros_like(f.z)
+            f.s = np.zeros_like(f.s)
+        self.last_pred = {}
 
     def resolve(self, index: int, s: np.ndarray, learn: bool) -> dict[int, np.ndarray]:
         """Release every queued prediction whose target ``index`` has now arrived."""
@@ -224,6 +241,13 @@ class ForwardModel:
         self.twin.f.push(self.s_last, a)
         self.action.predict(index + 1)
         self.twin.predict(index + 1)
+
+    def reset_context(self) -> None:
+        """Time jumped (a new exposure segment): drop queued predictions and delay lines. The
+        efference-shuffle history is kept: its lag is a fixed displacement of the action trace."""
+        self.action.reset_context()
+        self.twin.reset_context()
+        self.s_last = np.zeros_like(self.s_last)
 
     def observe(self, s: np.ndarray, index: int, learn: bool) -> dict[str, Any]:
         ea = self.action.resolve(index, s, learn)

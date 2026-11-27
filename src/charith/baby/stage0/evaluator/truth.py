@@ -56,6 +56,7 @@ class ContactStats:
         self.steps_without_torso = 0
         self.run = np.zeros(48, np.int64)
         self.episodes: list[list[int]] = [[] for _ in range(N_REG)]
+        self.censored: list[list[int]] = [[] for _ in range(N_REG)]   # closed at a segment start (ladder)
         self.prev_p: np.ndarray | None = None
         self.n_dp = 0
         self.s1 = np.zeros(48)
@@ -105,6 +106,35 @@ class ContactStats:
         src = truth.contact_source
         return {"n_contact": int(active.sum()), "n_onsets": n_new, "n_wall": int((src == 1).sum()),
                 "n_self": int((src == 2).sum()), "n_ext": int((src == 3).sum())}
+
+    def begin_segment(self) -> None:
+        """Exposure ladder: a segment start jumps in age and time of day, so nothing measured spans
+        it. Open contact episodes (per receptor and self-touch) are closed there, censored, as at the
+        end of a run; the segment's first step is a new baseline for onsets and pressure changes;
+        twitch-locality windows still open are dropped. Legacy runs never call this."""
+        if self.region is not None:
+            for i in np.flatnonzero(self.run > 0):
+                self.censored[self.region[i]].append(int(self.run[i]))
+        self.run = np.zeros(48, np.int64)
+        if self.self_run:
+            self.self_episodes.append(self.self_run)
+            self.self_run = 0
+        self.prev = None
+        self.prev_p = None
+        self.prev_moving = None
+        self.dp_hist = []
+        self.twitch_windows = []
+
+    def episode_lengths(self) -> tuple[list[np.ndarray], list[np.ndarray]]:
+        """Per region: every contact-episode length in steps, and whether it is censored (closed at
+        a segment start, or still open at the end; its true length is at least this)."""
+        cut = [list(c) for c in self.censored]
+        if self.region is not None:
+            for i in np.flatnonzero(self.run > 0):
+                cut[self.region[i]].append(int(self.run[i]))
+        lengths = [np.asarray(list(e) + c, np.int64) for e, c in zip(self.episodes, cut)]
+        flags = [np.r_[np.zeros(len(e), bool), np.ones(len(c), bool)] for e, c in zip(self.episodes, cut)]
+        return lengths, flags
 
     def _structure_update(self, truth: Truth, active: np.ndarray) -> None:
         region = self.region
@@ -228,7 +258,7 @@ class ContactStats:
         steps = max(self.steps, 1)
         res: dict[str, Any] = {"region_duty": {r: float(self.region_steps[k] / steps) for k, r in enumerate(REGIONS)},
                                "duty_without_torso": float(self.steps_without_torso / steps)}
-        episodes = [list(e) for e in self.episodes]
+        episodes = [list(e) + list(c) for e, c in zip(self.episodes, self.censored)]   # censored at segments
         if self.region is not None:
             for i in np.flatnonzero(self.run > 0):          # open (censored) episodes
                 episodes[self.region[i]].append(int(self.run[i]))

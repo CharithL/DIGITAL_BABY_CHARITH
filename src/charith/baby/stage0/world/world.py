@@ -26,8 +26,8 @@ from ..seeds import SeedTree, rng_state, set_rng_state
 from ..types import (AUDIO_FRAME, N_JOINTS, N_PROPRIO, N_TOUCH, VISUAL_SHAPE, MotorCommand,
                      Observation, ReflexWiring, Truth)
 from .body import SAMPLE_FRAC, SAMPLE_LIMB, SAMPLE_PART, SAMPLE_SEG, Body
-from .contacts import SEG_LIMB, SEG_PART, Skin, segment_segment
-from .womb import make_environment
+from .contacts import SEG_LIMB, SEG_PART, Skin, point_segment_distance, segment_segment
+from .womb import make_environment, tightness, wall_scale
 
 _SAMPLE_FRAC_COL = SAMPLE_FRAC[:, None]
 
@@ -110,6 +110,140 @@ class World:
         self._sense_hist: deque[tuple[np.ndarray, np.ndarray]] = deque(maxlen=int(P["world"]["max_sensory_delay"]) + 1)
         self.interventions: list[dict[str, Any]] = []
         self._last_pressure = np.zeros((3, N_TOUCH))
+        self._init_revision2(cfg, seeds)
+
+    # revision 2: developmental and maternal time, space, breathing, maternal day, adaptation ----
+    def _init_revision2(self, cfg: Stage0Config, seeds: SeedTree) -> None:
+        P = cfg.params
+        dt = cfg.dt_ms / 1000.0
+        self.ladder = cfg.exposure != "legacy"
+        self.realistic = cfg.schedule == "realistic"
+        self.dev_age, self.hour = 0.0, 0.0
+        self.age_rate = dt / (7 * 24 * 3600.0 * 16)
+        self.hour_rate = dt / 3600.0
+        self.time_s = 0.0                                  # seconds of experience (rhythm phases)
+        self.dt_s = dt
+        self.space = P["space"] if self.realistic else None
+        self.settle_segment = int(P["exposure"]["settle_steps"]) if self.ladder else 0
+        self.breathing = None
+        if cfg.breathing_movements and self.back_mode is not None:
+            B = P["breathing"]
+            self.breathing = {"start_age": (float(B["start_week"]) - 24.0) / 16.0,
+                              "on": float(B["on_min"]) * 60.0 / dt, "off": float(B["off_min"]) * 60.0 / dt,
+                              "hz": float(B["rate_hz"]), "amp": float(B["amplitude"])}
+        self._rng_breathing = seeds.child("breathing")
+        self.breath_on, self.breath_left, self.breath_signal = False, 0, 0.0
+        self.maternal = None
+        if cfg.maternal_day:
+            M = P["maternal"]
+            on = float(M["walk_on_min"]) * 60.0 / dt
+            share = float(M["walk_share"])
+            self.maternal = {"day": tuple(float(h) for h in M["day_hours"]), "walk_on": on,
+                             "walk_off": on * (1.0 - share) / share, "hz": float(M["walk_hz"]),
+                             "amp": float(M["walk_amplitude"]), "shift": float(M["night_shift"])}
+        self._rng_walk = seeds.child("walking")
+        self.walk_on, self.walk_left = False, 0
+        self.rock = np.zeros(2)
+        self.adapt = None
+        if cfg.receptor_adaptation:
+            A = P["adaptation"]
+            self.adapt = {"tau": float(A["tau_steps"]), "sustained": float(A["sustained"])}
+        self.adapt_state = np.zeros(N_TOUCH)               # body order
+        self.receptor_output = np.zeros(N_TOUCH)           # channel order, after the threshold
+        self.delays = None
+        if cfg.touch_timing_shuffle:
+            T = P["timing_shuffle"]
+            L = int(T["L"])
+            lo, hi = (int(v) for v in T["span"])
+            self.delays = seeds.child("timing_shuffle").integers(lo * L, hi * L + 1, N_TOUCH)
+            self._touch_ring = np.zeros((hi * L + 1, N_TOUCH))
+            self._ring_pos = 0
+            self._ring_pushes = 0                          # outputs written since reset (prefill check)
+        self.head_forearms = np.array([3, 5])             # lower-arm segments against the head (segment 0)
+
+    def _in_day(self) -> bool:
+        lo, hi = self.maternal["day"]
+        return lo <= self.hour % 24.0 < hi
+
+    def _update_space(self) -> None:
+        if self.space is not None:
+            self.env.set_scale(wall_scale(24.0 + 16.0 * self.dev_age, self.space))
+        else:
+            self.env.set_progress(self._progress())
+
+    def _advance_rhythms(self) -> None:
+        """Breathing (from 28 weeks) and walking (by day): on/off episodes plus the rhythm itself."""
+        if self.breathing is not None:
+            B = self.breathing
+            if self.dev_age < B["start_age"]:
+                self.breath_on, self.breath_signal = False, 0.0
+            else:
+                if self.breath_left <= 0:
+                    self.breath_on = not self.breath_on
+                    mean = B["on"] if self.breath_on else B["off"]
+                    self.breath_left = max(1, int(round(self._rng_breathing.exponential(mean))))
+                self.breath_left -= 1
+                self.breath_signal = (B["amp"] * float(np.sin(2.0 * np.pi * B["hz"] * self.time_s))
+                                      if self.breath_on else 0.0)
+        if self.maternal is not None:
+            M = self.maternal
+            if not self._in_day():
+                self.walk_on, self.walk_left = False, 0
+            else:
+                if self.walk_left <= 0:
+                    self.walk_on = not self.walk_on
+                    mean = M["walk_on"] if self.walk_on else M["walk_off"]
+                    self.walk_left = max(1, int(round(self._rng_walk.exponential(mean))))
+                self.walk_left -= 1
+            if self.walk_on:                               # rock along the wall's long (y) axis
+                a = self.drift[2]
+                self.rock = M["amp"] * float(np.sin(2.0 * np.pi * M["hz"] * self.time_s)) * np.array([-np.sin(a), np.cos(a)])
+            else:
+                self.rock = np.zeros(2)
+
+    def _frame_offset(self) -> np.ndarray:
+        off = self.drift[:2] + self.rock
+        if self.maternal is not None and not self._in_day():
+            off = off + np.array([self.maternal["shift"], 0.0])    # left side at night
+        return off
+
+    def _stationary_episode(self, rng: np.random.Generator, on_mean: float, off_mean: float) -> tuple[bool, int]:
+        on = bool(rng.random() < on_mean / (on_mean + off_mean))
+        return on, max(1, int(round(rng.exponential(on_mean if on else off_mean))))
+
+    def begin_segment(self, age: float, hour: float) -> None:
+        """Jump to a new segment (exposure ladder): age and hour jump, slow world processes are
+        redrawn from their stationary distributions, and the body settles unobserved (motor silent)
+        into the new configuration. The body is not reset."""
+        self.dev_age, self.hour = float(age), float(hour) % 24.0
+        if self.continuous:                                # OU drift: a stationary draw
+            self.drift_ou = self.drift_sd * self._rng_drift.normal(size=6)
+            self.drift = self.drift_ou.copy()
+        if self.breathing is not None and self.dev_age >= self.breathing["start_age"]:
+            self.breath_on, self.breath_left = self._stationary_episode(self._rng_breathing, self.breathing["on"], self.breathing["off"])
+        else:
+            self.breath_on, self.breath_left = False, 0
+        if self.maternal is not None and self._in_day():
+            self.walk_on, self.walk_left = self._stationary_episode(self._rng_walk, self.maternal["walk_on"], self.maternal["walk_off"])
+        else:
+            self.walk_on, self.walk_left = False, 0
+        self.rock = np.zeros(2)
+        self.breath_signal = 0.0
+        self._update_space()
+        if self.continuous:
+            self.env.set_frame(self._frame_offset(), self.drift[2])
+        h = self.dt / self.substeps
+        for _ in range(self.settle_segment):
+            for _ in range(self.substeps):
+                self._substep(np.zeros(N_JOINTS), h)
+        p0 = self._true_proprio()
+        self._proprio_hist.extend([p0] * self._proprio_hist.maxlen)
+        self._sense_hist.clear()
+        raw = self._pressures(raw=True)
+        self.adapt_state = _clip(raw.max(axis=0), 0.0, 1.0)      # adapted to the present
+        # The timing-shuffle delay line is not refilled: each channel is the experienced output
+        # stream shifted by its fixed delay, across segment boundaries too, so its own statistics
+        # are kept even when a delay is longer than a segment.
 
     # proprioception -------------------------------------------------------------------
     def _true_proprio(self) -> np.ndarray:
@@ -214,8 +348,8 @@ class World:
         b.clamp_limits()
 
     # sensing ----------------------------------------------------------------------------
-    def _pressures(self) -> np.ndarray:
-        """(3, 48) pressure by source (wall, self, external), body order."""
+    def _pressures(self, raw: bool = False) -> np.ndarray:
+        """(3, 48) pressure by source (wall, self, external), body order; ``raw``: before the threshold."""
         b, env = self.body, self.env
         E, T, A, B = b.geometry()
         pos = self.skin.positions(A, B)
@@ -251,18 +385,29 @@ class World:
             out[0] = np.where(self.limb_receptor, limb_wall, out[0])   # limb wall: spread once, from the points
             if env.has_wall and not env.soft:           # rigid: 1 on contact, over the spread patch
                 out[0] = (out[0] >= 0.5).astype(float)
+        if raw:
+            return out
         return np.where(out >= self.touch_threshold, out, 0.0)
 
     def _progress(self) -> float:
+        if self.ladder:
+            return min(max(self.dev_age, 0.0), 1.0)
         return min(self.t / max(self.total_steps, 1), 1.0)
 
     def _back_pressure(self) -> np.ndarray:
-        """Out-of-plane contact on the torso receptors: the drifting womb wall, or the mattress."""
+        """Out-of-plane contact on the torso receptors: the drifting womb wall, or the mattress.
+        Breathing (from 28 weeks) moves the indentation by +-amplitude in both."""
         if self.back_mode == "mattress":
-            return np.clip(np.full(len(self.torso_rel), self.bed_back_depth) / self.env.full_depth, 0.0, 1.0)
+            depth = np.full(len(self.torso_rel), self.bed_back_depth)
+            if self.breathing is not None:
+                depth = depth + self.breath_signal
+            return np.clip(depth / self.env.full_depth, 0.0, 1.0)
         lo, hi = self.back_depth
         dz, roll, pitch = self.drift[3:]
-        d = lo + (hi - lo) * self._progress() + dz + roll * self.torso_rel[:, 0] + pitch * self.torso_rel[:, 1]
+        tight = tightness(24.0 + 16.0 * self.dev_age, self.space) if self.space is not None else self._progress()
+        d = lo + (hi - lo) * tight + dz + roll * self.torso_rel[:, 0] + pitch * self.torso_rel[:, 1]
+        if self.breathing is not None:
+            d = d + self.breath_signal
         return self.env.pressure(d)
 
     def _advance_drift(self) -> None:
@@ -271,25 +416,70 @@ class World:
         phi = self.drift_phi
         self.drift_ou = phi * self.drift_ou + self.drift_sd * np.sqrt(1.0 - phi * phi) * self._rng_drift.normal(size=6)
         self.drift = self.drift + self.drift_smooth * (self.drift_ou - self.drift)
-        self.env.set_frame(self.drift[:2], self.drift[2])
+        if self.maternal is not None:
+            self.env.set_frame(self._frame_offset(), self.drift[2])
+        else:
+            self.env.set_frame(self.drift[:2], self.drift[2])
+
+    def _receptor_output(self, p: np.ndarray, update: bool) -> np.ndarray:
+        """Receptor output (body order) from physical pressure ``p`` before the threshold.
+
+        With ``receptor_adaptation`` (change log 36): a <- a + (p - a) / tau, then
+        r = clip(|p - a| + sustained * min(p, a), 0, 1); the 0.05 threshold follows."""
+        if self.adapt is not None:
+            a = self.adapt_state
+            if update:
+                a = a + (p - a) / self.adapt["tau"]
+                self.adapt_state = a
+            p = _clip(np.abs(p - a) + self.adapt["sustained"] * np.minimum(p, a), 0.0, 1.0)
+        return np.where(p >= self.touch_threshold, p, 0.0)
+
+    def _hand_head(self) -> tuple[bool, float]:
+        """Forearm-head overlap (anticipation events) and the smallest forearm-head surface gap."""
+        E, T, A, B = self.body.geometry()
+        d = point_segment_distance(A[0:1], A[self.head_forearms], B[self.head_forearms])[0]
+        gap = d - (self.body.head_r + self.body.seg_radius[self.head_forearms])
+        g = float(gap.min())
+        return g < 0.0, g
 
     def _emit(self, advance: bool = False) -> tuple[Observation, Truth]:
-        pressure = self._pressures()
+        raw = self._pressures(raw=True)
+        pressure = np.where(raw >= self.touch_threshold, raw, 0.0)     # physical contact (Truth)
         self._last_pressure = pressure
         total = _clip(pressure.max(axis=0), 0.0, 1.0)
         source = np.where(total > 0, pressure.argmax(axis=0) + 1, 0)
-        touch, proprio = total[self.perm], self._emit_proprio()
+        if self.adapt is not None:
+            out = self._receptor_output(_clip(raw.max(axis=0), 0.0, 1.0), update=advance)
+        else:
+            out = total
+        touch = out[self.perm]
+        self.receptor_output = touch
+        if self.delays is not None:                         # each channel through its own fixed delay
+            if advance:
+                self._ring_pos = (self._ring_pos + 1) % len(self._touch_ring)
+                self._touch_ring[self._ring_pos] = touch
+                self._ring_pushes += 1
+            idx = (self._ring_pos - self.delays) % len(self._touch_ring)
+            touch = self._touch_ring[idx, np.arange(N_TOUCH)]
+        proprio = self._emit_proprio()
         if advance:
             self._sense_hist.append((touch, proprio))
             k = max((int(iv["delay"]) for iv in self.interventions if iv["kind"] == "delayed_feedback"), default=0)
             if k > 0:
                 touch, proprio = self._sense_hist[max(0, len(self._sense_hist) - 1 - k)]
         obs = Observation(self.t, touch, proprio, np.zeros(AUDIO_FRAME), np.zeros(VISUAL_SHAPE))
+        extra = {"q": self.body.q.copy(), "v": self.body.v.copy(), "torque": self._last_torque.copy(),
+                 "pressure": total[self.perm].copy()}              # true current pressure, channel order
+        if self.ladder:
+            hh, gap = self._hand_head()
+            extra.update({"age": self.dev_age, "hour": self.hour, "week": 24.0 + 16.0 * self.dev_age,
+                          "breathing": self.breath_on, "breath_signal": self.breath_signal,
+                          "walking": self.walk_on, "night": self.maternal is not None and not self._in_day(),
+                          "wall_scale": self.env.cramp, "receptor_output": self.receptor_output.copy(),
+                          "hand_head": hh, "hand_head_gap": gap})
         truth = Truth(self.receptor_region.copy(), source[self.perm].astype(np.int64),
                       intervention=self.interventions[-1]["kind"] if self.interventions else None,
-                      extra={"q": self.body.q.copy(), "v": self.body.v.copy(),
-                             "torque": self._last_torque.copy(),
-                             "pressure": total[self.perm].copy()})   # true current pressure, channel order
+                      extra=extra)
         return obs, truth
 
     # public API ---------------------------------------------------------------------------
@@ -312,7 +502,26 @@ class World:
         self._sense_hist.clear()
         self.interventions = []
         self.env.patch = None
+        self.dev_age, self.hour, self.time_s = 0.0, 0.0, 0.0
+        self.breath_on, self.breath_left, self.breath_signal = False, 0, 0.0
+        self.walk_on, self.walk_left, self.rock = False, 0, np.zeros(2)
+        self.adapt_state = np.zeros(N_TOUCH)
+        if self.delays is not None:
+            self._touch_ring[:] = 0.0
+            self._ring_pos = 0
+            self._ring_pushes = 0
         return self._emit(advance=True)
+
+    def delay_prefill_steps(self) -> int:
+        """touch_timing_shuffle: steps still needed before every channel's delay line holds real
+        receptor output, for a read with or without a new step (change log 43); 0 when full or off."""
+        if self.delays is None:
+            return 0
+        return max(0, int(self.delays.max()) + 1 - self._ring_pushes)
+
+    @property
+    def delay_line_full(self) -> bool:
+        return self.delay_prefill_steps() == 0
 
     def step(self, cmd: MotorCommand) -> tuple[Observation, Truth]:
         torque = np.asarray(cmd.torque, float)
@@ -323,11 +532,19 @@ class World:
         for iv in self.interventions:
             if iv["kind"] == "passive_displacement":
                 self.ext_torque[int(iv["joint"])] += float(iv["torque"]) * self.body.tau_max[int(iv["joint"])]
-        self.env.set_progress(self._progress())
+        if self.ladder:
+            self._update_space()
+            self._advance_rhythms()
+        else:
+            self.env.set_progress(self._progress())
         self._advance_drift()
         for _ in range(self.substeps):
             self._substep(tau_cmd, h)
         self.t += 1
+        if self.ladder:                                     # developmental and maternal time, in real time
+            self.dev_age += self.age_rate
+            self.hour = (self.hour + self.hour_rate) % 24.0
+            self.time_s += self.dt_s
         self._proprio_hist.append(self._true_proprio())
         out = self._emit(advance=True)
         self._tick_interventions()
@@ -394,7 +611,15 @@ class World:
                 "interventions": [dict(iv) for iv in self.interventions],
                 "patch": None if self.env.patch is None else list(self.env.patch),
                 "drift": self.drift.copy(), "drift_ou": self.drift_ou.copy(), "rng_drift": rng_state(self._rng_drift),
-                "rng_noise": rng_state(self._rng_noise), "rng_events": rng_state(self._rng_events)}
+                "rng_noise": rng_state(self._rng_noise), "rng_events": rng_state(self._rng_events),
+                "rev2": {"dev_age": self.dev_age, "hour": self.hour, "time_s": self.time_s,
+                         "breath": [int(self.breath_on), self.breath_left, self.breath_signal],
+                         "walk": [int(self.walk_on), self.walk_left], "rock": self.rock.copy(),
+                         "adapt_state": self.adapt_state.copy(), "receptor_output": self.receptor_output.copy(),
+                         "ring": self._touch_ring.copy() if self.delays is not None else np.zeros(0),
+                         "ring_pos": self._ring_pos if self.delays is not None else 0,
+                         "ring_pushes": self._ring_pushes if self.delays is not None else 0,
+                         "rng_breathing": rng_state(self._rng_breathing), "rng_walk": rng_state(self._rng_walk)}}
 
     def load_state_dict(self, s: Mapping[str, Any]) -> None:
         self.t = int(s["t"])
@@ -415,8 +640,29 @@ class World:
         self.env.patch = None if patch is None else (float(patch[0]), float(patch[1]))
         self.drift = np.array(s["drift"], float)
         self.drift_ou = np.array(s["drift_ou"], float)
-        self.env.set_frame(self.drift[:2], self.drift[2])
-        self.env.set_progress(self._progress())
+        r2 = s.get("rev2")
+        if r2 is not None:
+            self.dev_age, self.hour, self.time_s = float(r2["dev_age"]), float(r2["hour"]), float(r2["time_s"])
+            b, w = r2["breath"], r2["walk"]
+            self.breath_on, self.breath_left, self.breath_signal = bool(int(b[0])), int(b[1]), float(b[2])
+            self.walk_on, self.walk_left = bool(int(w[0])), int(w[1])
+            self.rock = np.array(r2["rock"], float)
+            self.adapt_state = np.array(r2["adapt_state"], float)
+            self.receptor_output = np.array(r2["receptor_output"], float)
+            if self.delays is not None:
+                self._touch_ring = np.array(r2["ring"], float)
+                self._ring_pos = int(r2["ring_pos"])
+                self._ring_pushes = int(r2.get("ring_pushes", 0))
+            set_rng_state(self._rng_breathing, r2["rng_breathing"])
+            set_rng_state(self._rng_walk, r2["rng_walk"])
+        if self.maternal is not None:
+            self.env.set_frame(self._frame_offset(), self.drift[2])
+        else:
+            self.env.set_frame(self.drift[:2], self.drift[2])
+        if self.ladder:
+            self._update_space()
+        else:
+            self.env.set_progress(self._progress())
         set_rng_state(self._rng_drift, s["rng_drift"])
         set_rng_state(self._rng_noise, s["rng_noise"])
         set_rng_state(self._rng_events, s["rng_events"])

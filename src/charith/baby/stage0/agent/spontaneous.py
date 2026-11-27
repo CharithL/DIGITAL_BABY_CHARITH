@@ -64,11 +64,17 @@ class SkinWaves:
     def _gap(self) -> int:
         return int(self.rng.integers(self.gap[0], self.gap[1] + 1))
 
-    def step(self) -> np.ndarray:
-        """Activity (n,) of the receptors at this step, in [0, amplitude]."""
+    def step(self, rate: float = 1.0) -> np.ndarray:
+        """Activity (n,) of the receptors at this step, in [0, amplitude].
+
+        ``rate`` scales how often waves start: when a silent gap ends, a wave starts with
+        probability ``rate`` and otherwise another gap follows (no draw is made at rate 1)."""
         if self.origin < 0:
             if self.wait > 0:
                 self.wait -= 1
+                return np.zeros(self.n)
+            if rate < 1.0 and self.rng.random() >= rate:
+                self.wait = self._gap()
                 return np.zeros(self.n)
             self.origin = int(self.rng.integers(self.n))
             self.tau = 0

@@ -26,6 +26,8 @@ CONDITIONS_YAML = CONFIG_DIR / "conditions.yaml"
 CHOICES: dict[str, tuple[str, ...]] = {
     "environment": ("womb", "womb_rigid", "bed", "open"),
     "contact_model": ("continuous", "collision"),
+    "schedule": ("v1", "realistic"),
+    "exposure": ("legacy", "R0", "R1", "R2", "test"),
     "body_map_input": ("split", "joint"),
     "temporal_memory": ("delays", "reservoir"),
     "wave_structure": ("real", "noise", "spatial_shuffle", "temporal_shuffle"),
@@ -91,6 +93,15 @@ class Stage0Config:
     pairing_shuffle: bool = False
     replay: bool = False
     consolidation: bool = True
+    # Revision 2 (change log 33-40). The dataclass defaults are the revision-1 behaviour, so a
+    # saved revision-1 snapshot rebuilds unchanged; default.yaml switches revision 2 on.
+    schedule: str = "v1"               # v1: S2 clock and motor, linear cramp, wave pre-phase | realistic: entry 35
+    exposure: str = "legacy"           # legacy: one run, age = t / total_steps | R0, R1, R2: the ladder (entry 37)
+    breathing_movements: bool = False  # world: fetal breathing moves the back's indentation (entry 35)
+    maternal_day: bool = False         # 24-h maternal clock: evening activity, walking, left side at night
+    receptor_adaptation: bool = False  # world: receptors adapt to sustained pressure (entry 36)
+    waves_only: bool = False           # the touch map and its normaliser get only the skin waves (entry 39)
+    touch_timing_shuffle: bool = False  # each receptor reaches the agent with its own fixed delay (entry 39)
     params: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -108,6 +119,9 @@ class Stage0Config:
                 raise ConfigError(f"{f.name} must be one of {CHOICES[f.name]}, got {value!r}")
         if not isinstance(self.params, Mapping):
             raise ConfigError("params must be a mapping")
+        if self.touch_timing_shuffle and self.exposure == "legacy":
+            raise ConfigError("touch_timing_shuffle needs the exposure ladder (its delay lines are "
+                              "prefilled before the first segment, change log 43)")
         object.__setattr__(self, "params", _freeze(self.params))
 
     def __hash__(self) -> int:
@@ -131,7 +145,13 @@ class Stage0Config:
         return yaml.safe_dump(self.to_dict(), sort_keys=True, default_flow_style=False)
 
     def digest(self) -> str:
-        blob = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
+        """Hash of the config. Revision-2 flags still at their revision-1 value are left out, so a
+        revision-1 snapshot keeps the digest it was saved with."""
+        d = self.to_dict()
+        for name in NEW_FLAG_NAMES:
+            if d[name] == getattr(Stage0Config, name):
+                del d[name]
+        blob = json.dumps(d, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
     def replace(self, **overrides: Any) -> "Stage0Config":
@@ -140,6 +160,13 @@ class Stage0Config:
 
 
 FLAG_NAMES: tuple[str, ...] = tuple(f.name for f in fields(Stage0Config) if f.name != "params")
+
+# Flags whose default.yaml value (revision 2) differs from the dataclass default (revision 1).
+REVISION_2_FLAGS: dict[str, Any] = {"schedule": "realistic", "exposure": "R0", "breathing_movements": True,
+                                    "maternal_day": True, "receptor_adaptation": True}
+# The revision-1 values of those flags: a config with these overrides behaves as revision 1 did.
+LEGACY_FLAGS: dict[str, Any] = {name: getattr(Stage0Config, name) for name in REVISION_2_FLAGS}
+NEW_FLAG_NAMES: tuple[str, ...] = (*REVISION_2_FLAGS, "waves_only", "touch_timing_shuffle")
 
 
 def _deep_merge(base: dict[str, Any], over: Mapping[str, Any], path: str = "") -> dict[str, Any]:
@@ -183,11 +210,17 @@ class ConditionSet:
     calibration_seeds: tuple[int, ...]
     heldout_seeds: tuple[int, ...]
     groups: Mapping[str, tuple[str, ...]]
+    seed_sets: Mapping[str, tuple[int, ...]] = field(default_factory=dict)   # every named seed list
 
     def condition(self, name: str) -> dict[str, Any]:
         if name not in self.conditions:
             raise ConfigError(f"unknown condition {name!r}")
         return thaw(self.conditions[name])
+
+    def seeds(self, name: str) -> tuple[int, ...]:
+        if name not in self.seed_sets:
+            raise ConfigError(f"unknown seed set {name!r}")
+        return self.seed_sets[name]
 
     def group(self, name: str) -> tuple[str, ...]:
         if name not in self.groups:
@@ -208,16 +241,19 @@ def load_conditions(path: str | os.PathLike | None = None,
             raise ConfigError(f"condition {name!r} must be a mapping")
         from_dict(over, base=base)  # validates every key and value
     seeds = data.get("seeds") or {}
-    calibration = tuple(int(s) for s in seeds.get("calibration", ()))
-    heldout = tuple(int(s) for s in seeds.get("heldout", ()))
-    if set(calibration) & set(heldout):
-        raise ConfigError("calibration and held-out seeds must not overlap")
+    seed_sets = {name: tuple(int(s) for s in values) for name, values in seeds.items()}
+    calibration = seed_sets.get("calibration", ())
+    heldout = seed_sets.get("heldout", ())
+    for name, values in seed_sets.items():
+        if name != "calibration" and set(values) & set(calibration):
+            raise ConfigError(f"calibration and {name} seeds must not overlap")
     groups = {g: tuple(names) for g, names in (data.get("groups") or {}).items()}
     for g, names in groups.items():
         missing = [n for n in names if n not in conditions]
         if missing:
             raise ConfigError(f"group {g!r} names unknown conditions {missing}")
-    return ConditionSet(_freeze(conditions), calibration, heldout, MappingProxyType(groups))
+    return ConditionSet(_freeze(conditions), calibration, heldout, MappingProxyType(groups),
+                        MappingProxyType(seed_sets))
 
 
 def load_config(path: str | os.PathLike | None = None, condition: str | None = None,

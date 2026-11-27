@@ -73,6 +73,12 @@ def run_name(condition: str, label: str, seed: int) -> str:
     return f"{condition}{tag}_seed{seed}"
 
 
+def rung_overrides(rung: str) -> dict:
+    """Exposure rung (change log 37) and the step count it implies."""
+    P = load_config().p(f"exposure.{rung}")
+    return {"exposure": rung, "total_steps": int(P["segments"]) * int(P["segment_steps"])}
+
+
 def resolve_runs(names, points, seeds, overrides: dict, steps: int | None, config: str | None) -> list[dict]:
     """Every run's full config, resolved now (the only time ``default.yaml`` is read)."""
     runs = []
@@ -82,6 +88,12 @@ def resolve_runs(names, points, seeds, overrides: dict, steps: int | None, confi
             if steps:
                 over["total_steps"] = steps
             cfg = load_config(config, condition=c, overrides=over or None)
+            if cfg.exposure != "legacy":
+                P = cfg.p(f"exposure.{cfg.exposure}")
+                need = int(P["segments"]) * int(P["segment_steps"])
+                if cfg.total_steps != need:
+                    raise SystemExit(f"{c}: rung {cfg.exposure} needs total_steps {need}, got {cfg.total_steps} "
+                                     f"(use --rung, or legacy exposure for a free step count)")
             for s, role in seeds:
                 runs.append({"name": run_name(c, label, s), "condition": c, "grid": label, "seed": int(s),
                              "seed_role": role, "digest": cfg.digest(), "config": cfg.to_dict()})
@@ -126,6 +138,8 @@ def parse_seeds(text: str, conds) -> list[tuple[int, str]]:
             out += [(s, "heldout") for s in conds.heldout_seeds]
         elif part == "calibration":
             out += [(s, "calibration") for s in conds.calibration_seeds]
+        elif part in conds.seed_sets:                      # any named seed set, e.g. heldout_r2
+            out += [(s, "calibration" if part == "calibration" else "heldout") for s in conds.seeds(part)]
         elif part:
             s = int(part)
             role = "calibration" if s in conds.calibration_seeds else "heldout"
@@ -145,9 +159,12 @@ def main(argv: list[str] | None = None) -> list[dict]:
     ap.add_argument("--set", default="{}", help="JSON overrides applied to every run")
     ap.add_argument("--grid", default="{}", help='JSON {"dotted.key": [values, ...]}: cartesian grid')
     ap.add_argument("--config", default=None, help="YAML overrides (e.g. configs/stage0/calibrated.yaml)")
+    ap.add_argument("--rung", default=None, help="exposure rung (R0, R1, R2, test): sets exposure and total_steps")
     ap.add_argument("--allow-dirty", action="store_true",
                     help="launch from a dirty tree and save the full diff as <out>/dirty.patch")
     args = ap.parse_args(argv)
+    if args.rung and args.steps:
+        ap.error("--rung fixes the step count; do not pass --steps with it")
     conds = load_conditions()
     names = list(args.conditions) + (list(conds.group(args.group)) if args.group else [])
     if not names:
@@ -159,8 +176,11 @@ def main(argv: list[str] | None = None) -> list[dict]:
     prov = provenance()
     if prov["git_dirty"] and not args.allow_dirty:
         raise SystemExit("working tree is dirty: commit first, or pass --allow-dirty to save the diff with the grid")
+    base = json.loads(args.set)
+    if args.rung:
+        base = _merge(rung_overrides(args.rung), base)
     runs = resolve_runs(names, grid_points(json.loads(args.grid)), parse_seeds(args.seeds, conds),
-                        json.loads(args.set), args.steps, args.config)
+                        base, args.steps, args.config)
     out.mkdir(parents=True, exist_ok=True)
     if prov["git_dirty"]:
         (out / "dirty.patch").write_text(dirty_patch(), encoding="utf-8", newline="\n")

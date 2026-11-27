@@ -4,9 +4,9 @@ from dataclasses import FrozenInstanceError
 import pytest
 import yaml
 
-from charith.baby.stage0.config import (DEFAULT_YAML, FLAG_NAMES, ConfigError, Stage0Config,
-                                        from_dict, load_conditions, load_config, load_default,
-                                        load_yaml_dict)
+from charith.baby.stage0.config import (DEFAULT_YAML, FLAG_NAMES, LEGACY_FLAGS, NEW_FLAG_NAMES,
+                                        REVISION_2_FLAGS, ConfigError, Stage0Config, from_dict,
+                                        load_conditions, load_config, load_default, load_yaml_dict)
 
 APPENDIX_A_FLAGS = {
     "environment", "self_contact", "twitches", "weak_early_muscle", "pairing_shuffle",
@@ -32,9 +32,22 @@ def test_yaml_round_trip(tmp_path):
 
 
 def test_default_yaml_flags_match_dataclass():
+    """default.yaml equals the dataclass defaults except the declared revision-2 switches."""
     data = load_yaml_dict(DEFAULT_YAML)
     for name in FLAG_NAMES:
-        assert data[name] == getattr(Stage0Config, name), name
+        if name in REVISION_2_FLAGS:
+            assert data[name] == REVISION_2_FLAGS[name] != getattr(Stage0Config, name), name
+        else:
+            assert data[name] == getattr(Stage0Config, name), name
+
+
+def test_revision_1_snapshots_keep_their_digest():
+    """A revision-1 config (no revision-2 keys) hashes as it did before revision 2 existed."""
+    cfg = load_config(overrides=LEGACY_FLAGS)
+    d = cfg.to_dict()
+    old = {k: v for k, v in d.items() if k not in NEW_FLAG_NAMES}
+    assert Stage0Config(**old).digest() == cfg.digest()
+    assert load_config().digest() != cfg.digest()
 
 
 def test_every_appendix_a_flag_is_a_field():

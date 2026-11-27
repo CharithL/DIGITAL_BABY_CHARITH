@@ -51,6 +51,16 @@ def probe_stimulus(P: Mapping[str, Any], match: Mapping[str, Any] | None) -> tup
     return k, p
 
 
+def runwide_stimulus(match: Mapping[str, Any]) -> dict[str, Any]:
+    """Revision 2 (change log 38): every region is pressed with one run-wide pressure and patch
+    size, the run's pooled medians of receptor output while touched, so stimulus strength cannot
+    differ by region (the confound of the per-region match, entry 32)."""
+    from ..types import REGIONS
+    p, k = match.get("pressure_all"), match.get("patch_all")
+    return {"pressure": {r: p for r in REGIONS}, "patch": {r: k for r in REGIONS},
+            "pressure_all": p, "patch_all": k}
+
+
 def body_map_probe(agent, world, rng: np.random.Generator, P: Mapping[str, Any],
                    match: Mapping[str, Any] | None = None, touch_only: bool = False) -> dict[str, Any]:
     """Touch each body region in turn (motor silent, learning frozen); selectivity vs. a
@@ -70,7 +80,7 @@ def body_map_probe(agent, world, rng: np.random.Generator, P: Mapping[str, Any],
     pos = world.receptor_positions()
     reps = int(P["repetitions"])
     k, pressure = probe_stimulus(P, match)
-    background = agent.sense.touch.mean
+    background = agent.touch_norm.mean                 # the touch map's normaliser
     thr = float(P["si_threshold"])
     touches, lab = _region_touches(region, pos, rng, reps, k, pressure, background)
     D = agent.body_map_distances(touches, None, touch_only=touch_only)
@@ -102,7 +112,7 @@ def maturation_probe(agent, world, rng: np.random.Generator, P: Mapping[str, Any
     latency: settling steps to peak total activity; persistence: last / peak total activity."""
     region, pos = world.receptor_region, world.receptor_positions()
     touches, lab = _region_touches(region, pos, rng, int(P["repetitions"]), int(P["receptors"]), float(P["pressure"]),
-                                   agent.sense.touch.mean)
+                                   agent.touch_norm.mean)
     trace = agent.body_map_settling(touches, None)
     if trace is None:
         return {}

@@ -9,10 +9,12 @@ from ..config import Stage0Config
 from ..log import RunLog
 from ..seeds import SeedTree
 from ..log import save_npz
-from ..types import STATE_CODE, STATES, AgentOutputs, Truth
+from ..types import REGIONS, STATE_CODE, STATES, AgentOutputs, Truth
+from .anticipation import Anticipation
 from .interventions import run_session
 from .metrics import attribution_metrics
-from .probes import body_map_probe, maturation_probe, twitch_probe
+from .probes import body_map_probe, maturation_probe, runwide_stimulus, twitch_probe
+from .schedule import ScheduleStats
 from .truth import ContactStats
 
 
@@ -110,12 +112,43 @@ class Evaluator:
         self.fm = ForwardModelStats()
         self._last_state: str | None = None
         self.probe_results: list[dict[str, Any]] = []
+        self.agent = None
+        # revision 2, exposure ladder only (legacy runs keep their metrics byte for byte)
+        self.ladder = cfg.exposure != "legacy"
+        self.logging = True
+        self.segment = None
+        if self.ladder:
+            self.receptor_contacts = ContactStats()          # what the receptors send (adaptation)
+            day = tuple(cfg.p("maternal.day_hours"))
+            self.schedule = ScheduleStats(cfg.p("anticipation.age_bins"), day,
+                                          float(cfg.p("womb_clock.switch_week")), cfg.dt_ms / 1000.0)
+            self.anticipation = Anticipation(cfg.p("anticipation"))
+            self.log_receptors = bool(cfg.p("log.receptor_output"))   # 48 channels per logged step
 
     def start(self, agent, world, truth: Truth) -> None:
+        self.agent = agent
         self.contacts.update(truth)
+
+    def begin_segment(self, seg, world) -> None:
+        self.segment = seg
+        self.logging = seg.logged
+        self.schedule.begin_segment(24.0 + 16.0 * seg.age, world.env.cramp)
+        self.anticipation.begin_segment(seg.t0)
+        self.contacts.begin_segment()                      # no episode, onset or change spans a jump
+        self.receptor_contacts.begin_segment()
+        self.log_.event(seg.t0, "segment", index=seg.index, age=seg.age, hour=seg.hour, week=seg.week,
+                        logged=seg.logged)
 
     def before_step(self, t: int, agent, world) -> None:
         pass
+
+    @staticmethod
+    def receptor_truth(truth: Truth) -> Truth:
+        """Truth seen through the receptors: active where the receptor output is above threshold."""
+        ro = np.asarray(truth.extra["receptor_output"])
+        src = np.where(ro > 0, np.maximum(truth.contact_source, 1), 0)
+        return Truth(truth.receptor_region, src, intervention=truth.intervention,
+                     extra={"pressure": ro, "torque": truth.extra["torque"]})
 
     def log(self, t: int, out: AgentOutputs, truth: Truth) -> None:
         if out.state != self._last_state:
@@ -130,6 +163,21 @@ class Evaluator:
         stats = self.contacts.update(truth)
         record.update(stats)
         self.fm.update(out, truth, stats)
+        if self.ladder:
+            rstats = self.receptor_contacts.update(self.receptor_truth(truth))
+            self.schedule.update(out, truth)
+            self.anticipation.update(t, truth, self.agent.predictor if self.agent is not None else None)
+            if not self.logging:
+                return
+            ex, e = truth.extra, out.extras
+            record.update({"segment": self.segment.index if self.segment else -1, "hour": float(ex["hour"]),
+                           "moving": bool(np.any(np.asarray(ex["torque"]) != 0)),
+                           "gm_active": bool(e.get("gm_active", False)), "twitch": int(e.get("twitch_onsets", 0)),
+                           "breathing": bool(ex["breathing"]), "walking": bool(ex["walking"]),
+                           "wave_active": bool(e.get("wave_active", False)), "hand_head": bool(ex["hand_head"]),
+                           "n_receptor": rstats["n_contact"]})
+            if self.log_receptors:                         # for change log 43's L(b)
+                record["receptor_output"] = np.asarray(ex["receptor_output"], np.float32)
         self.log_.step(t, record)
 
     def probe_due(self, t: int) -> bool:
@@ -139,6 +187,14 @@ class Evaluator:
         """S3 probes with touches matched to the run's own contact statistics; the joint map is
         also scored on its touch weights alone."""
         P = self.cfg.p("probes.body_map")
+        if self.ladder:      # revision 2 (entry 38): run-wide stimulus primary, per-region alongside
+            match = self.receptor_contacts.probe_match()
+            wide = runwide_stimulus(match)
+            out = {"body_map": body_map_probe(agent, world, self.rng, P, wide),
+                   "body_map_per_region": body_map_probe(agent, world, self.rng, P, match)}
+            if not agent.split:
+                out["body_map_touch_only"] = body_map_probe(agent, world, self.rng, P, wide, touch_only=True)
+            return out
         match = self.contacts.probe_match()
         out = {"body_map": body_map_probe(agent, world, self.rng, P, match)}
         if not agent.split:
@@ -200,11 +256,29 @@ class Evaluator:
                 maps["wave_body_map_w"] = agent.wave_state["body_map"]["w"]
                 maps["wave_touch_mean"] = agent.wave_state["sense"]["touch"]["mean"]
                 maps["wave_touch_var"] = agent.wave_state["sense"]["touch"]["var"]
+            if agent.realistic:                          # the touch map's own normaliser
+                maps["touch_map_mean"] = agent.touch_norm.mean
+                maps["touch_map_var"] = agent.touch_norm.var
             save_npz(self.log_.dir / "final_maps.npz", maps)
         metrics: dict[str, Any] = {
             "steps": self.cfg.total_steps, "environment": self.cfg.environment,
             "contacts": self.contacts.summary(), "motor": self.motor.summary(self.cfg.dt_ms / 1000.0),
             "forward_model": self.fm.summary(), "final": final, "probes": self.probe_results}
+        if self.ladder:
+            (phys, phys_cut), (rec, rec_cut) = self.contacts.episode_lengths(), self.receptor_contacts.episode_lengths()
+            eps = np.concatenate(phys)
+            metrics["exposure"] = {"rung": self.cfg.exposure, "steps": self.cfg.total_steps,
+                                   "physical_episode_p99_steps": float(np.percentile(eps, 99)) if eps.size else float("nan")}
+            # every episode length and its censoring flag, so step 4 can pool calibration runs (entry 39's L)
+            arrays = {}
+            for name, lengths, cut in (("physical", phys, phys_cut), ("receptor", rec, rec_cut)):
+                for r, e, c in zip(REGIONS, lengths, cut):
+                    arrays[f"{name}_{r}"], arrays[f"{name}_{r}_censored"] = e, c
+            save_npz(self.log_.dir / "contact_episodes.npz", arrays)
+            metrics["receptor_contacts"] = self.receptor_contacts.summary()
+            metrics["schedule"] = self.schedule.summary(getattr(agent.clock, "episodes", None),
+                                                        60.0 / (self.cfg.dt_ms / 1000.0))
+            metrics["anticipation"] = self.anticipation.summary()
         P = self.cfg.p("interventions")
         if agent.predictor is not None and int(P["session_steps"]) > 0:
             match = self.contacts.self_touch_match()          # external touch matched to self-touch

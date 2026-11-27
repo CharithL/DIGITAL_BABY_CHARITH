@@ -2,7 +2,7 @@
 balanced attribution metrics, thresholds that respect the definition of self, matched touch."""
 import numpy as np
 
-from charith.baby.stage0.config import load_config
+from _legacy import load_config   # revision-1 mechanisms: revision 2 pinned off
 from charith.baby.stage0.evaluator.evaluator import ForwardModelStats
 from charith.baby.stage0.evaluator.interventions import make_spec
 from charith.baby.stage0.evaluator.metrics import (attribution_metrics, fit_attribution_thresholds_balanced,

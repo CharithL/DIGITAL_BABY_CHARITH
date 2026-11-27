@@ -20,9 +20,9 @@ from typing import Any, Iterator, Mapping
 import numpy as np
 import yaml
 
-from ..agent.clock import Clock
-from ..agent.frontends import BodySense
-from ..agent.motor import MotorGenerator
+from ..agent.clock import make_clock
+from ..agent.frontends import BodySense, ModalityNorm
+from ..agent.motor import make_motor
 from ..agent.spontaneous import SkinWaves
 from ..config import Stage0Config
 from ..seeds import SeedTree
@@ -43,11 +43,23 @@ class Stage0Agent:
         self.cfg = cfg
         self.seeds = seeds
         self.wiring = wiring
-        self.clock = Clock(cfg, seeds.child("clock"))
-        self.motor = MotorGenerator(cfg, seeds.subtree("motor"))
+        self.clock = make_clock(cfg, seeds.child("clock"))
+        self.motor = make_motor(cfg, seeds.subtree("motor"), self.clock)
         self.maturation = Maturation(cfg)
         self.modulator = Modulator(cfg)
         self.sense = BodySense(cfg)
+        # Revision 2: with the realistic schedule the touch map has its own normaliser, fed by the
+        # touch pathway (receptor output and skin waves); the forward model keeps the receptors'.
+        self.realistic = cfg.schedule == "realistic"
+        self.ladder = cfg.exposure != "legacy"
+        self.waves_only = cfg.waves_only
+        if self.realistic:
+            Ps = cfg.p("body_sense")
+            self.touch_norm = ModalityNorm(N_TOUCH, Ps["norm_tau"], Ps["var_floor"]["touch"])
+        else:
+            self.touch_norm = self.sense.touch          # one normaliser, as in revision 1
+        self.hour = 0.0
+        self.wave_active = False
         self.split = cfg.body_map_input == "split"
         self.body_map = None          # the map the S3 probe tests: touch map (split) or joint map
         self.position_map = None
@@ -73,6 +85,8 @@ class Stage0Agent:
         if (cfg.touch_protomap and self.body_map is not None and wiring is not None
                 and wiring.skin_positions is not None):
             self.skin_waves = SkinWaves(wiring.skin_positions, cfg.p("protomap"), seeds.child("protomap"))
+        if self.realistic and self.skin_waves is not None:
+            self.wave_fade = tuple(float(w) for w in cfg.p("skin_waves.fade_weeks"))
         self.wave_steps = 0
         self.wave_state: dict[str, Any] | None = None      # complete state at the end of the wave phase
         self.predictor = ForwardModel(cfg, seeds.child("predictor")) if cfg.forward_model else None
@@ -97,8 +111,31 @@ class Stage0Agent:
 
     # the body maps ------------------------------------------------------------------------
     def touch_active(self, touch: np.ndarray) -> bool:
-        """The touch gate: some receptor is more than ``touch_gate`` from its running mean."""
-        return bool(np.max(np.abs(np.asarray(touch, float) - self.sense.touch.mean)) > self.touch_gate)
+        """The touch gate: some input is more than ``touch_gate`` from the touch map's running mean."""
+        return bool(np.max(np.abs(np.asarray(touch, float) - self.touch_norm.mean)) > self.touch_gate)
+
+    def wave_rate(self, age: float) -> float:
+        """Skin-wave rate in active sleep (realistic schedule): 1 at 24 weeks, 0 from 35 weeks."""
+        g = 24.0 + 16.0 * age
+        g0, g1 = self.wave_fade
+        return max(0.0, 1.0 - (g - g0) / (g1 - g0))
+
+    def touch_pathway_input(self, touch: np.ndarray) -> np.ndarray:
+        """What reaches the touch map (realistic schedule): the receptor output, with skin waves
+        (active sleep only, fading with age) entering centrally as max(receptor output, wave);
+        with ``waves_only`` the waves alone."""
+        wave = None
+        self.wave_active = False
+        if self.skin_waves is not None and self.state == STATES[0]:
+            rate = self.wave_rate(self.age)
+            if rate > 0.0:
+                wave = self.skin_waves.step(rate)
+                self.wave_active = bool(wave.any())
+        if self.waves_only:
+            return wave if wave is not None else np.zeros(N_TOUCH)
+        if wave is None:
+            return np.asarray(touch, float)
+        return np.maximum(touch, wave)
 
     def _map_step(self, z: np.ndarray, M: float, age: float, gate: bool, learn: bool,
                   with_proprio: bool = True) -> None:
@@ -123,8 +160,8 @@ class Stage0Agent:
 
         Only the touch normaliser and the touch map (or the touch weights of the joint map) learn;
         there is no movement, no position input and no prediction. Returns the number of steps."""
-        if self.skin_waves is None or self.wave_steps:
-            return 0
+        if self.skin_waves is None or self.wave_steps or self.realistic:
+            return 0                                     # the realistic schedule has no pre-phase
         n = int(self.cfg.p("protomap.steps"))
         M = self.modulator.gain(STATES[0], 0.0)
         clip = self.sense.clip
@@ -142,8 +179,24 @@ class Stage0Agent:
     # the step ---------------------------------------------------------------------------
     def act(self, state: str, age: float) -> MotorCommand:
         self.state, self.age = state, age
-        self.efference = self.motor.step(state, age)
+        if self.ladder:
+            self.hour = self.clock.hour(self.clock.t_last)
+        if self.realistic:
+            self.efference = self.motor.step(state, age, self.hour)
+        else:
+            self.efference = self.motor.step(state, age)
         return MotorCommand(self.efference)
+
+    def begin_segment(self, t0: int, age: float, hour: float) -> None:
+        """A new exposure segment: age and hour jump; the state, the movement phase and short-term
+        context are redrawn; every learner and normaliser continues unchanged."""
+        self.clock.begin_segment(t0, age, hour)
+        self.motor.begin_segment(age, hour)
+        if self.predictor is not None:
+            self.predictor.reset_context()
+        if self.realistic and self.skin_waves is not None:
+            self.skin_waves.origin, self.skin_waves.wait = -1, self.skin_waves._gap()
+        self.age, self.hour = float(age), float(hour) % 24.0
 
     def cache_predictions(self, cmd: MotorCommand) -> None:
         """Predictions of the coming sensations, made before the outcome exists."""
@@ -155,13 +208,23 @@ class Stage0Agent:
             raise TypeError("Stage0Agent.observe accepts only an Observation")
         self.obs_index += 1
         z = self.sense.transform(obs.touch, obs.proprio)
-        gate = self.touch_active(obs.touch)
-        if not self._frozen:
-            self.sense.update(obs.touch, obs.proprio)
+        if self.realistic:
+            touch_in = self.touch_pathway_input(obs.touch)
+            gate = self.touch_active(touch_in)
+            zt = np.clip(self.touch_norm.transform(touch_in), -self.sense.clip, self.sense.clip)
+            z_map = np.concatenate([zt, z[N_TOUCH:]])
+            if not self._frozen:
+                self.sense.update(obs.touch, obs.proprio)
+                self.touch_norm.update(touch_in)
+        else:
+            gate = self.touch_active(obs.touch)
+            z_map = z
+            if not self._frozen:
+                self.sense.update(obs.touch, obs.proprio)
         self.last_z = z
         if self.body_map is not None:
             M = self.modulator.gain(self.state, self.surprise)
-            self._map_step(z, M, self.age, gate, learn=not self._frozen)
+            self._map_step(z_map, M, self.age, gate, learn=not self._frozen)
         if self.predictor is not None:
             out = self.predictor.observe(z, self.obs_index, learn=not self._frozen)
             if "motor_evidence" in out:
@@ -193,13 +256,16 @@ class Stage0Agent:
         pass
 
     def outputs(self) -> AgentOutputs:
+        extras = {"torque_l1": float(np.abs(self.efference).sum()), "twitch_onsets": self.motor.last_onsets,
+                  "bm_winner": self.bm_winner, **self.errors}
+        if self.ladder:
+            extras.update(self.motor.extras())
+            extras["hour"] = self.hour
+            extras["wave_active"] = self.wave_active
         return AgentOutputs(p_self=self.p_self, p_unexplained=self.p_unexplained, p_uncertain=self.p_uncertain,
                             body_map_activity=self.bm_activity.astype(np.float32), state=self.state,
                             age=self.age, surprise=self.surprise, motor_evidence=self.motor_evidence,
-                            residual=self.residual, orient=self.orient,
-                            extras={"torque_l1": float(np.abs(self.efference).sum()),
-                                    "twitch_onsets": self.motor.last_onsets,
-                                    "bm_winner": self.bm_winner, **self.errors})
+                            residual=self.residual, orient=self.orient, extras=extras)
 
     # read-only access for probes ----------------------------------------------------------
     def body_map_distances(self, touch: np.ndarray, proprio: np.ndarray | None = None,
@@ -210,7 +276,12 @@ class Stage0Agent:
         its running mean when None; ``touch_only`` scores the touch weights alone."""
         T = np.atleast_2d(np.asarray(touch, float))
         P = self.sense.proprio.mean if proprio is None else np.asarray(proprio, float)
-        Z = self.sense.transform_batch(T, P) * self.sense.scale
+        Z = self.sense.transform_batch(T, P)
+        if self.realistic:                                 # the touch map's own normaliser
+            tn = self.touch_norm
+            Z[:, :N_TOUCH] = np.clip((T - tn.mean) / np.sqrt(max(tn.pooled_var(), tn.floor)),
+                                     -self.sense.clip, self.sense.clip)
+        Z = Z * self.sense.scale
         if self.split:
             return self.body_map.distances_batch(Z[:, :N_TOUCH])
         if touch_only:
@@ -262,6 +333,11 @@ class Stage0Agent:
             s["skin_waves"] = self.skin_waves.state_dict()
         if self.predictor is not None:
             s["predictor"] = self.predictor.state_dict()
+        if self.realistic:
+            s["touch_norm"] = self.touch_norm.state_dict()
+        if self.ladder:
+            s["agent"]["hour"] = self.hour
+            s["agent"]["wave_active"] = self.wave_active
         return s
 
     def load_state_dict(self, s: Mapping[str, Any]) -> None:
@@ -295,6 +371,11 @@ class Stage0Agent:
             self.skin_waves.load_state_dict(s["skin_waves"])
         if self.predictor is not None:
             self.predictor.load_state_dict(s["predictor"])
+        if self.realistic:
+            self.touch_norm.load_state_dict(s["touch_norm"])
+        if self.ladder:
+            self.hour = float(a["hour"])
+            self.wave_active = bool(a["wave_active"])
 
     def save(self, path: str | Path) -> None:
         from ..log import save_npz

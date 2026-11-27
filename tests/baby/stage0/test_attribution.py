@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from charith.baby.stage0.config import load_config
+from _legacy import load_config   # revision-1 mechanisms: revision 2 pinned off
 from charith.baby.stage0.evaluator.interventions import KINDS, make_spec, run_session
 from charith.baby.stage0.learner.agent import Stage0Agent
 from charith.baby.stage0.learner.attribution import Attribution, OrientingReadout

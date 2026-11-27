@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from charith.baby.stage0.config import load_config
+from _legacy import load_config   # revision-1 mechanisms: revision 2 pinned off
 from charith.baby.stage0.learner.agent import Stage0Agent
 from charith.baby.stage0.learner.maturation import SENSES, Maturation
 from charith.baby.stage0.seeds import SeedTree

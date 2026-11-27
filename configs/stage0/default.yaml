@@ -34,10 +34,20 @@ speech_source: synthetic
 pairing_shuffle: false
 replay: false
 consolidation: true
+# Revision 2 (change log 33-40). The dataclass defaults keep revision 1 (so its snapshots replay
+# unchanged); these values switch revision 2 on.
+schedule: realistic               # v1: S2 clock and motor, linear cramp, wave pre-phase | realistic: entry 35
+exposure: R0                      # legacy (one run, age = t / total_steps) | R0, R1, R2 (entry 37) | test
+breathing_movements: true
+maternal_day: true
+receptor_adaptation: true
+waves_only: false
+touch_timing_shuffle: false
 
 params:
   log:
     chunk_steps: 1000
+    receptor_output: false    # exposure ladder: also log the 48 receptor outputs per logged step (change log 43)
   probes:
     every: 0                  # periodic probe battery every N steps (0 = final probe only)
     body_map:
@@ -246,3 +256,64 @@ params:
     plasticity_floor: 0.1     # learning-rate floor, as a share of the starting rate
     inhibition: {g_I: [0.5, 4.0], tau_I: [8.0, 1.0]}   # immature -> mature, chosen from stage0_ei_sweep
     gain: [1.5, 1.0]          # input gain, immature -> mature (S6)
+
+  # ---- Revision 2 (change log 33-40; values marked (assumption) there are assumptions) -------
+  exposure:                   # entry 37: experience segments spaced evenly over 24 -> 40 weeks
+    R0: {segments: 16, segment_steps: 3125, slots: 16}      # 62.5 s per week: 50,000 steps
+    R1: {segments: 192, segment_steps: 30000, slots: 12}    # 12 x 10 min per week: 5.76 M steps (32 h)
+    R2: {segments: 672, segment_steps: 30000, slots: 6}     # 6 x 10 min per day: 20.16 M steps (112 h)
+    test: {segments: 16, segment_steps: 25, slots: 16}      # unit tests only
+    log_segments_per_week: 1  # R1, R2: per-step logs of the first segment of each week (R0: every step)
+    settle_steps: 50          # between segments the body settles unobserved, motor silent (1 s)
+  womb_clock:                 # entry 35 A, states (agent clock); episode means in minutes
+    switch_week: 32
+    early: {active_sleep: 42.0, quiet_rest: 58.0}           # activity / quiescence, alternating
+    late: {active_sleep: 60.0, quiet_rest: 45.0, wake_like: 30.0}
+    wake_probability: 0.3333333333333333                    # w without maternal_day: 60 / 30 / 10%
+    duration_shape: 8.0
+  womb_motor:                 # entry 35 A, movement (agent motor generator)
+    twitch_rate_per_s: 0.5    # isolated single-joint twitches, active sleep only, every age (assumption)
+    bout_rate_per_s: 0.05     # coordinated bouts, active sleep only
+    twitch_amplitude: [0.4, 1.0]
+    duration_probs: [0.4, 0.4, 0.2]   # 1, 2, 3 steps
+    bout_size: [2, 4]
+    gm_duration_s: [3.0, 9.0]  # general movements: mean duration at 24 and 40 weeks, linear (assumption)
+    gm_shape: 8.0
+    presence: [0.17, 0.07]     # movement present at 24 and 40 weeks, linear, twitch time included
+  breathing:                  # entry 35 A, breathing_movements (world)
+    start_week: 28            # none earlier (assumption)
+    on_min: 10.0              # episodes: 10 min on, 17 off -> 37% of time (assumption on lengths)
+    off_min: 17.0
+    rate_hz: 0.8              # 48 per minute
+    amplitude: 0.01           # back indentation, +- (assumption: +-7% of full depth)
+  maternal:                   # entry 35 A, maternal_day
+    gm_amplitude: 0.3         # general-movement rate x (1 + a cos(2 pi (h - peak) / 24)) (amplitude: assumption)
+    gm_peak_hour: 21.0
+    day_hours: [7.0, 23.0]    # walking by day; on her left side at night
+    walk_on_min: 5.0
+    walk_share: 0.15          # of daytime
+    walk_hz: 1.8
+    walk_amplitude: 0.04      # arena units, along the wall's long axis (assumption)
+    night_shift: 0.15         # arena units, lateral (assumption)
+    wake_probability_night: 0.83
+    wake_probability_day: 0.083
+  space:                      # entry 35 A: wall scale s(g) from fluid and fetus volume (litres; assumption)
+    fluid: {weeks: [24, 33, 38, 39, 40], litres: [0.5, 0.8, 1.0, 1.0, 0.8]}
+    fetus: {weeks: [24, 28, 33, 38, 39, 40], litres: [0.6, 1.1, 2.0, 3.1, 3.3, 3.45]}
+    scale: [1.0, 0.92]        # s(24) = the S1 room; s(40) = the fitted end value (entry 24)
+  skin_waves:                 # touch_protomap with schedule realistic: no pre-phase
+    fade_weeks: [24.0, 35.0]  # active sleep only, rate x max(0, 1 - (g - 24) / 11) (linear fade: assumption)
+  adaptation:                 # entry 36, receptor_adaptation (world)
+    tau_steps: 100            # 2 s (assumption)
+    sustained: 0.15           # share of sustained pressure still signalled (assumption)
+  timing_shuffle:             # entry 39, touch_timing_shuffle (world)
+    L: 100                    # PLACEHOLDER until step 4: 99th percentile of physical contact-episode length, rounded up to 100
+    span: [1, 4]              # each channel's delay uniform in [L, 4L] steps, drawn once per run
+  anticipation:               # entry 38 (evaluator; after Reissland et al. 2014)
+    horizons: [3, 1, 10]      # d = 3 primary
+    lookback: 10              # P_{T-d}(d) - P_{T-d-10}(d)
+    command_window: 10        # an arm command in the previous 10 steps makes a hand-face contact self-made
+    control_window: 20        # control: an arm movement onset with no hand-face contact within 20 steps
+    latency: 0                # PLACEHOLDER until step 4: L, median movement-to-contact latency (FULL, calibration)
+    max_latency: 50           # a contact further than this from the last arm-movement onset gives no latency
+    age_bins: [24, 28, 32, 36, 40]

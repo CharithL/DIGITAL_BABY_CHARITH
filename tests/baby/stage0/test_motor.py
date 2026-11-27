@@ -4,7 +4,7 @@ import pytest
 
 from charith.baby.stage0.agent.clock import Clock
 from charith.baby.stage0.agent.motor import MotorGenerator
-from charith.baby.stage0.config import load_config
+from _legacy import load_config   # revision-1 mechanisms: revision 2 pinned off
 from charith.baby.stage0.learner.agent import Stage0Agent
 from charith.baby.stage0.seeds import SeedTree
 from charith.baby.stage0.types import STATES

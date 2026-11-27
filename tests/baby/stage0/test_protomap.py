@@ -10,7 +10,7 @@ import pytest
 
 from charith.baby.stage0.agent import spontaneous
 from charith.baby.stage0.agent.spontaneous import SkinWaves
-from charith.baby.stage0.config import load_config
+from _legacy import load_config   # revision-1 mechanisms: revision 2 pinned off
 from charith.baby.stage0.evaluator.probes import body_map_probe
 from charith.baby.stage0.learner.agent import Stage0Agent
 from charith.baby.stage0.seeds import SeedTree

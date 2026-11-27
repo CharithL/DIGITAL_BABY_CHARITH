@@ -50,7 +50,8 @@ def test_provenance_fields():
     state = git_state()
     assert set(state) == {"git_commit", "git_dirty"}
     stack = numerical_stack()
-    assert {"python", "numpy", "scipy"} <= set(stack)
+    assert {"python", "numpy", "scipy", "executable", "project_venv", "user_site", "locations"} <= set(stack)
+    assert set(stack["locations"]) == {"numpy", "scipy", "yaml"}
 
 
 def test_dirty_tree_is_refused_unless_allowed(tmp_path, monkeypatch):
@@ -73,5 +74,6 @@ def test_dirty_tree_is_refused_unless_allowed(tmp_path, monkeypatch):
     assert row["config_digest"] == grid["runs"][0]["digest"]
     meta = yaml.safe_load((Path(row["run_dir"]) / "config.yaml").read_text(encoding="utf-8"))["meta"]
     assert meta["git_commit"] == "0" * 40 and meta["config_digest"] == row["config_digest"]
+    assert meta["stack"]["executable"] and row["stack"]["numpy"] == meta["stack"]["numpy"]   # interpreter per run
     with pytest.raises(SystemExit):          # one grid per folder
         ablation.main(argv + ["--allow-dirty"])

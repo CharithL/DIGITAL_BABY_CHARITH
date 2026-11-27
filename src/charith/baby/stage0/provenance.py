@@ -6,13 +6,17 @@ snapshot to ``<out>/grid.json`` and has each worker build its config from that f
 unless it is explicitly allowed; then the complete diff against HEAD (untracked files included)
 is saved next to the grid. Every run record carries the config digest, the commit and the dirty
 flag. The numerical stack is recorded because end-of-run values differ at float64 rounding
-between numpy 1.26 and 2.x (``docs/results/stage0_s35.md``).
+between numpy 1.26 and 2.x (``docs/results/stage0_s35.md``); since change log 46 it also names the
+interpreter, whether it is the project's pinned ``.venv``, whether the user site-packages are on,
+and where numpy, scipy and PyYAML were loaded from, and every run records it from its own process.
 """
 from __future__ import annotations
 
 import os
 import platform
+import site
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -50,9 +54,14 @@ def numerical_stack() -> dict[str, Any]:
     import numpy
     import scipy
     import yaml
+    venv = REPO_ROOT / ".venv"
     return {"python": platform.python_version(), "numpy": numpy.__version__,
             "scipy": scipy.__version__, "pyyaml": yaml.__version__,
-            "blas_threads": os.environ.get("OPENBLAS_NUM_THREADS")}
+            "blas_threads": os.environ.get("OPENBLAS_NUM_THREADS"),
+            "executable": sys.executable, "prefix": sys.prefix,
+            "project_venv": Path(sys.prefix).resolve() == venv.resolve(),
+            "user_site": bool(site.ENABLE_USER_SITE),
+            "locations": {m.__name__: str(Path(m.__file__).parent) for m in (numpy, scipy, yaml)}}
 
 
 def provenance() -> dict[str, Any]:

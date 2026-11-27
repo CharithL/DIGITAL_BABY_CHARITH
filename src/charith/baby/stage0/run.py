@@ -19,6 +19,7 @@ from .evaluator.evaluator import Evaluator
 from .exposure import ExposurePlan
 from .learner.agent import Stage0Agent
 from .log import RunLog
+from .provenance import numerical_stack
 from .seeds import SeedTree
 from .world.world import World
 
@@ -42,7 +43,8 @@ def run_stage0(cfg: Stage0Config, seed: int, out_dir: str | os.PathLike,
     if cfg.exposure != "legacy":
         plan = ExposurePlan(cfg, float(seeds.child("exposure").uniform(0.0, 24.0)))
     log = RunLog(out_dir, cfg, meta={"seed": int(seed), "condition": condition,
-                                     "config_digest": cfg.digest(), **dict(meta or {})},
+                                     "config_digest": cfg.digest(), "stack": numerical_stack(),
+                                     **dict(meta or {})},
                  chunk_steps=int(cfg.p("log.chunk_steps")))
     world = World(cfg, seeds.subtree("world"))
     obs, truth = world.reset()

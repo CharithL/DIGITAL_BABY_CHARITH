@@ -28,7 +28,7 @@ from pathlib import Path
 import _bootstrap  # noqa: F401  (threads + path)
 from charith.baby.stage0.config import Stage0Config, load_conditions, load_config
 from charith.baby.stage0.log import to_native
-from charith.baby.stage0.provenance import dirty_patch, provenance
+from charith.baby.stage0.provenance import dirty_patch, numerical_stack, provenance
 from charith.baby.stage0.run import run_stage0
 
 GRID_FILE = "grid.json"
@@ -125,7 +125,7 @@ def _one(grid_file: str, name: str) -> dict:
     return {"condition": entry["condition"], "grid": entry["grid"], "seed": entry["seed"],
             "seed_role": entry["seed_role"], "steps": cfg.total_steps, "config_digest": entry["digest"],
             "git_commit": prov["git_commit"], "git_dirty": prov["git_dirty"], "run_dir": str(run_dir),
-            "wall_s": time.perf_counter() - t0,
+            "wall_s": time.perf_counter() - t0, "stack": numerical_stack(),   # the worker's own
             "mean_wall_s_per_1000_steps": result["mean_wall_s_per_1000_steps"],
             "metrics": result["metrics"]}
 

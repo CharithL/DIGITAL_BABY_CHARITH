@@ -143,21 +143,79 @@ def declared_L(run_dirs: list[Path]) -> dict:
 
 
 # --- L(b): the receptor-output rule ----------------------------------------------------------------------
-def _segments(run_dir: Path) -> list[np.ndarray]:
-    """Receptor output of each logged segment, in time order (rows = steps, columns = channels)."""
+def _segments(run_dir: Path) -> list[dict]:
+    """Each logged segment in time order: world-step index ``t``, receptor output ``R`` (rows = steps,
+    columns = channels) and the breathing and walking flags."""
     st = load_steps(run_dir)
     order = np.argsort(st["t"], kind="stable")
-    seg, R = st["segment"][order], st["receptor_output"][order].astype(np.float64)
-    return [R[seg == k] for k in np.unique(seg)]
+    seg = st["segment"][order]
+    out = []
+    for k in np.unique(seg):
+        sel = seg == k
+        out.append({"t": st["t"][order][sel].astype(np.int64),
+                    "R": st["receptor_output"][order][sel].astype(np.float64),
+                    "breathing": st["breathing"][order][sel].astype(bool),
+                    "walking": st["walking"][order][sel].astype(bool)})
+    return out
 
 
-def _spectra(R: np.ndarray, nfft: int) -> tuple[np.ndarray, np.ndarray, int]:
-    dp = np.diff(R, axis=0)
+class RhythmRegression:
+    """Change log 45: least-squares removal of the world's global rhythms from receptor-output
+    changes. Columns: an intercept, each rhythm's on/off flag and, while it is on, the sine and cosine
+    of every harmonic of its frequency below the Nyquist frequency, from the world-step index (the
+    rhythms run on world time, with the same phase in every bout). Accumulates each region's share of
+    change variance the rhythms explain (R^2)."""
+
+    def __init__(self, rhythms: dict[str, float], dt: float):
+        self.rhythms, self.dt = dict(rhythms), float(dt)
+        self.ss_tot = np.zeros(len(REGIONS))
+        self.ss_fit = np.zeros(len(REGIONS))
+
+    def design(self, seg: dict) -> np.ndarray:
+        t = seg["t"].astype(np.float64)
+        cols = [np.ones(t.size)]
+        for name, hz in self.rhythms.items():
+            on = seg[name].astype(np.float64)
+            cols.append(on)
+            for h in range(1, int(math.floor(0.5 / self.dt / hz - 1e-9)) + 1):
+                phase = 2.0 * np.pi * h * hz * self.dt * t
+                cols += [on * np.sin(phase), on * np.cos(phase)]
+        return np.column_stack(cols)
+
+    def __call__(self, dp: np.ndarray, seg: dict, region: np.ndarray) -> np.ndarray:
+        X = self.design(seg)
+        beta = np.linalg.lstsq(X, dp, rcond=None)[0]
+        res = dp - X @ beta
+        tot = ((dp - dp.mean(axis=0)) ** 2).sum(axis=0)
+        fit = np.maximum(tot - (res ** 2).sum(axis=0), 0.0)
+        for r in range(len(REGIONS)):
+            self.ss_tot[r] += tot[region == r].sum()
+            self.ss_fit[r] += fit[region == r].sum()
+        return res
+
+    def r2(self) -> dict[str, float]:
+        return {REGIONS[r]: float(self.ss_fit[r] / self.ss_tot[r]) if self.ss_tot[r] > 0 else float("nan")
+                for r in range(len(REGIONS))}
+
+
+def _standardize(dp: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     sd = dp.std(axis=0)
-    ok = sd > 0                                     # contact that never changes does not count
+    ok = sd > 1e-12 * max(float(np.abs(dp).max()), 1e-300)   # contact that never changes does not count
     z = np.zeros_like(dp)
     z[:, ok] = (dp[:, ok] - dp[:, ok].mean(axis=0)) / sd[ok]
-    return np.fft.rfft(z, n=nfft, axis=0), ok, dp.shape[0]
+    return z, ok
+
+
+def _surrogate(z: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Each channel with its Fourier phases randomized independently: its own spectrum (rhythms
+    included) is kept, its coherence with every other channel is not (change log 45)."""
+    M = z.shape[0]
+    F = np.fft.rfft(z, axis=0)
+    phase = rng.uniform(0.0, 2.0 * np.pi, size=F.shape)
+    phase[0] = 0.0
+    if M % 2 == 0:
+        phase[-1] = 0.0
+    return np.fft.irfft(F * np.exp(1j * phase), n=M, axis=0)
 
 
 def _moving_average(x: np.ndarray, w: int = 50) -> np.ndarray:
@@ -165,58 +223,54 @@ def _moving_average(x: np.ndarray, w: int = 50) -> np.ndarray:
     return np.convolve(x, k, "same") / np.convolve(np.ones_like(x), k, "same")
 
 
-def receptor_L(runs: list[tuple[Path, np.ndarray]], K: int = 15000, window: int = 50) -> dict:
+def receptor_L(runs: list[tuple[Path, np.ndarray]], K: int = 15000, window: int = 50, transform=None,
+               seed: int = 45) -> dict:
     """Mean Pearson correlation of receptor-output changes dp_i(t), dp_j(t + k) over ordered pairs
-    i != j of one region, pooled over segments and runs; its noise floor from the same pairs with j
-    taken from the next logged segment; L(b) as declared in change log 43, with entry 44's
-    threshold (the first rule compared one noisy curve's extremes with another's)."""
+    i != j of one region, pooled over segments and runs, and L(b) as declared in change log 43 with
+    entry 44's threshold. The noise floor (entry 45) is the same statistic on phase-randomized
+    surrogates of the same streams: a pairing across segments is not unrelated here, because the
+    world's rhythms keep one phase in world time and an R1 segment holds a whole number of their
+    periods. ``transform(dp, seg, region)`` replaces the changes first (entry 45: rhythms regressed
+    out)."""
     regs = list(range(len(REGIONS)))
-    num, den, nnum, nden = {}, {r: 0 for r in regs}, {}, {r: 0 for r in regs}
+    num, den, nnum = {}, {r: 0 for r in regs}, {}
     excluded = total = 0
     M = None
-    for run_dir, region in runs:
+    for run_index, (run_dir, region) in enumerate(runs):
         segs = _segments(run_dir)
         if M is None:                                    # one lag range for every run: half a segment
-            M = min(len(R) for R in segs) - 1
+            M = min(len(sg["R"]) for sg in segs) - 1
             K = min(K, (M + 1) // 2)
             nfft = 1 << int(math.ceil(math.log2(2 * M)))
             norm = (M - np.arange(K + 1)).astype(float)
             num = {r: np.zeros(K + 1) for r in regs}
             nnum = {r: np.zeros(K + 1) for r in regs}
-        if min(len(R) for R in segs) - 1 < M:
+        if min(len(sg["R"]) for sg in segs) - 1 < M:
             raise ValueError(f"{run_dir}: a logged segment is shorter than the first run's")
-        first = _spectra(segs[0][:M + 1], nfft)
-        nxt = first
-        for s in range(len(segs)):                       # three spectra in memory at a time
-            Z, ok, _ = nxt
-            nxt = _spectra(segs[s + 1][:M + 1], nfft) if s + 1 < len(segs) else first
-            Z2, ok2, _ = nxt                             # the null: the next logged segment
+        for s, sg in enumerate(segs):
+            dp = np.diff(sg["R"][:M + 1], axis=0)
+            if transform is not None:
+                dp = transform(dp, {k: v[1:M + 1] for k, v in sg.items() if k != "R"}, region)
+            z, ok = _standardize(dp)
+            Z = np.fft.rfft(z, n=nfft, axis=0)
+            S = np.fft.rfft(_surrogate(z, np.random.default_rng([seed, run_index, s])), n=nfft, axis=0)
             excluded += int((~ok).sum())
             total += ok.size
             for r in regs:
                 a = np.flatnonzero((region == r) & ok)
-                b = np.flatnonzero((region == r) & ok2)
-                if a.size >= 2:
-                    A = Z[:, a].sum(axis=1)
+                if a.size < 2:
+                    continue
+                for acc, X in ((num, Z), (nnum, S)):
+                    A = X[:, a].sum(axis=1)
                     cross = np.fft.irfft(np.conj(A) * A, n=nfft)[:K + 1]
-                    diag = np.fft.irfft((np.abs(Z[:, a]) ** 2).sum(axis=1), n=nfft)[:K + 1]
-                    num[r][: K + 1] += (cross - diag) / norm
-                    den[r] += a.size * (a.size - 1)
-                if a.size and b.size:
-                    A, B = Z[:, a].sum(axis=1), Z2[:, b].sum(axis=1)
-                    both = np.intersect1d(a, b)
-                    cr = np.fft.irfft(np.conj(A) * B + np.conj(B) * A, n=nfft)[:K + 1]
-                    if both.size:
-                        same = np.conj(Z[:, both]) * Z2[:, both]
-                        cr -= np.fft.irfft((same + np.conj(same)).sum(axis=1), n=nfft)[:K + 1]
-                    pairs = 2 * (a.size * b.size - both.size)
-                    if pairs:
-                        nnum[r][: K + 1] += cr / norm
-                        nden[r] += pairs
+                    diag = np.fft.irfft((np.abs(X[:, a]) ** 2).sum(axis=1), n=nfft)[:K + 1]
+                    acc[r] += (cross - diag) / norm
+                den[r] += a.size * (a.size - 1)
+    nden = den
 
     def settle(C: np.ndarray, Cn: np.ndarray) -> dict:
         """Change log 44: near zero = below 5% of C(0), and never below twice the noise floor."""
-        ma, man = _moving_average(C[: K + 1], window), _moving_average(Cn[: K + 1], window)
+        ma, man = _moving_average(C, window), _moving_average(Cn, window)
         eps = float(np.max(np.abs(man)))
         thr = max(0.05 * abs(float(C[0])), 2.0 * eps)
         above = np.abs(ma) > thr
@@ -231,10 +285,8 @@ def receptor_L(runs: list[tuple[Path, np.ndarray]], K: int = 15000, window: int 
                 "C": {str(k): float(C[k]) for k in LAGS_SHOWN if k <= K},
                 "C_smoothed": {str(k): float(ma[k]) for k in LAGS_SHOWN if k <= K}}
 
-    pooled_num = sum(num[r] for r in regs)
-    pooled_den = sum(den[r] for r in regs)
-    pooled_nnum = sum(nnum[r] for r in regs)
-    pooled_nden = sum(nden[r] for r in regs)
+    pooled_num, pooled_den = sum(num[r] for r in regs), sum(den[r] for r in regs)
+    pooled_nnum, pooled_nden = sum(nnum[r] for r in regs), sum(nden[r] for r in regs)
     res = {"K": K, "window": window, "receptor_segments_left_out": excluded, "receptor_segments": total,
            "pooled": settle(pooled_num / max(pooled_den, 1), pooled_nnum / max(pooled_nden, 1)),
            "pairs_pooled": int(pooled_den), "by_region": {}}
@@ -277,7 +329,15 @@ def main(argv: list[str] | None = None) -> dict:
         report["runs"][entry["name"]] = info
     report["targets"] = mean_verdicts(targets)
     report["L_a_declared"] = declared_L(full_dirs)
-    report["L_b_receptor_output"] = receptor_L(full_regions)
+    report["L_b_receptor_output"] = receptor_L(full_regions)                    # entries 43-44 ("raw")
+    cfg0 = config_from_snapshot(next(e for e in grid["runs"] if e["condition"] == "FULL"))
+    hz = {"breathing": float(cfg0.p("breathing.rate_hz")), "walking": float(cfg0.p("maternal.walk_hz"))}
+    both = RhythmRegression(hz, cfg0.dt_ms / 1000.0)                            # entry 45
+    report["L_b_rhythm_free"] = {**receptor_L(full_regions, transform=both), "rhythm_r2_by_region": both.r2()}
+    breath = RhythmRegression({"breathing": hz["breathing"]}, cfg0.dt_ms / 1000.0)
+    torso = receptor_L(full_regions, transform=breath)
+    report["L_b_torso_breathing_free"] = {**torso["by_region"].get("torso", {}),
+                                          "breathing_r2_torso": breath.r2()["torso"]}
     lat = [report["runs"][n]["latency_median"] for n in report["runs"] if report["runs"][n]["condition"] == "FULL"]
     report["latency_median_by_seed"] = lat
     if args.out:
@@ -291,4 +351,5 @@ if __name__ == "__main__":
     print(json.dumps({"targets": rep["targets"], "L_a": {k: rep["L_a_declared"][k] for k in
                       ("p99_all", "L", "p99_completed_only", "censored_share")},
                       "L_b": {k: rep["L_b_receptor_output"]["pooled"][k] for k in ("L_raw", "L", "epsilon", "threshold")},
+                      "L_b_rhythm_free": {k: rep["L_b_rhythm_free"]["pooled"][k] for k in ("L_raw", "L", "threshold")},
                       "latency_median_by_seed": rep["latency_median_by_seed"]}, indent=1, default=str))

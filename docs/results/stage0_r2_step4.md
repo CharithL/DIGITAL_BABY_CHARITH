@@ -1,0 +1,82 @@
+# Revision 2, step 4: calibration runs re-run in a clean venv
+
+**Run.** Commit `40da7c7` (clean tree), CPython 3.11.18 on Linux, project `.venv` (numpy 1.26.4,
+scipy 1.16.3, PyYAML 6.0.4, user site off, BLAS one thread). 153 of 153 tests pass in this venv.
+Grid (change log 40): FULL and `no_receptor_adaptation`, calibration seeds 101–103, rung R1
+(5.76 M steps a run), learners off:
+
+```
+.venv/bin/python scripts/stage0_ablation.py --conditions FULL no_receptor_adaptation --seeds calibration \
+  --rung R1 --out runs/r2_step4 --jobs 6 --set '{"body_map": false, "forward_model": false,
+  "attribution": false, "params": {"interventions": {"session_steps": 0}, "log": {"receptor_output": true}}}'
+.venv/bin/python scripts/stage0_r2_step4.py --grid runs/r2_step4 --out runs/r2_step4/step4.json
+```
+
+Six runs on 4 cores took 5.0–5.1 h each (3.16–3.19 ms per step under 1.5× oversubscription).
+These outputs replace nothing on Charith's machine. Linux and Windows builds of the same numpy can
+differ at float64 rounding, so they need not be byte-identical with the local `runs/r2_step4`.
+Nothing below is frozen. Entry 40 allows only the named refits, and entry 43 leaves the choice
+of L to Charith.
+
+## Targets T1–T7 (entry 40), FULL
+
+| Target | 101 | 102 | 103 | Measured (101 / 102 / 103) | Bar |
+|---|---|---|---|---|---|
+| T1 states | miss | miss | miss | see below | shares ±3 pp, episode means ±20%, night ≥ 70% |
+| T2 movement | met | met | met | every part met | — |
+| T3 breathing | miss | met | met | share 44.1% / 38.4% / 34.4%; 0.799 Hz on all | 37 ± 5%, 0.8 Hz |
+| T4 walking | miss | miss | met | 18.8% / 20.4% / 17.1% of daytime | 15 ± 3% |
+| T5 space | met | met | met | s non-increasing, s(40) = 0.92 | — |
+| T6 contact | met | met | met | touch 99.9%; 72.2–72.3% without torso; within/across 26–28× | ≥ 50%, ≥ 50%, ≥ 2× |
+| T7 adaptation | miss | miss | miss | 13.4% / 12.7% / 12.9% of still steps | ≥ 90% |
+
+**T1, which part misses.** Each seed misses on one part only. Seed 101: late active sleep share
+63.5%, 3.5 pp over 60% (every episode mean is within ±20%; night 84%). Seed 102: wake-like time
+at night is 57.6%, below 70% (shares and episode means are within the bars). Seed 103: the late
+active-sleep episode mean is 46.6 min against 60 (−22%). Each R1 regime holds about 16 h of
+simulated time, so about 15–20 episodes of each state, and misses of this size are plausibly
+sampling noise (not tested). Entry 40's refit (T1 episode means) is open.
+
+**T4** is above 15% on all three seeds (mean 18.8%), which suggests a bias and not only noise.
+The named refit is the walking off-duration.
+
+**T7** misses by a wide margin, and no refit is named for it. On still, non-breathing steps the six
+torso receptors report a median of 0.09–0.11 each in seed 101. Each is below 0.1 on 45–57% of
+those steps, and all six together on only 14%. Walking does not explain it (14.3% with walking
+steps removed too). The output rises with age as the womb tightens. In seed 101 the all-six
+share falls from 49% in week 24 to 2% in week 39, and the median torso output rises from
+0.06–0.08 to 0.12–0.13. The sustained term 0.15·min(p, ã) alone exceeds 0.1 once the
+resting torso pressure is above about 0.67. The bar of entry 40 assumed a resting pressure
+of about 0.5.
+
+## Contact statistics (entry 36)
+
+| Run | Physical touch / without torso / ratio | Receptor touch / without torso / ratio |
+|---|---|---|
+| FULL 101 | 99.9% / 72.2% / 26.4× | 99.7% / 69.8% / 16.6× |
+| FULL 102 | 99.9% / 72.3% / 25.8× | 99.7% / 70.1% / 16.6× |
+| FULL 103 | 99.9% / 72.3% / 27.6× | 99.6% / 70.2% / 18.2× |
+| `no_receptor_adaptation` | identical physical values; receptor = physical | |
+
+## The timing-shuffle delay L (entries 43–45)
+
+* **(a) Declared rule.** The 99th percentile of physical contact-episode length, pooled over every
+  receptor of the three FULL runs (1,097,333 episodes, 0.47% censored), is 2,290 steps, so
+  **L(a) = 2,300**. Completed episodes only: 1,625. By region: head 32, left arm 902, right arm
+  424, left leg 1,070, right leg 773, torso 30,000 (the whole segment, a torso resting on the
+  wall). The pooled value is not near 30,000, as entry 43 expected, because limb episodes far
+  outnumber torso episodes.
+* **(b) Receptor-output rule, raw.** Pooled: **L(b) = 100** (raw lag 0). Every limb region and the
+  head: 100. **Torso: 2,000** (raw 1,970). C(0) = 0.095, and the smoothed curve stays near 0.02
+  out to about 2,000 lags. The torso settles, so entry 45's fallback is not triggered.
+* **Rhythm-free (entry 45 ii).** Pooled 100. Every region 100 except the torso, 200 (raw 111). The
+  rhythms explain little of the change variance (R²: torso 4.7%, legs 7.0–7.5%, arms 0.8%, head
+  0.2%). **Torso with breathing alone removed (iii):** 200 (R² 4.6%).
+
+Entry 43 leaves the choice to Charith. L(a) is 2,300. L(b) is 100 pooled, and 2,000 if the torso's
+raw value is used for every channel.
+
+## Movement-to-contact latency (entry 38)
+
+Median 23, 23 and 22 steps for seeds 101, 102 and 103. This is the value that entry 38
+freezes at step 4 for `anticipation.latency`.

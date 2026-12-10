@@ -147,8 +147,10 @@ class World:
         self.adapt = None
         if cfg.receptor_adaptation:
             A = P["adaptation"]
-            self.adapt = {"tau": float(A["tau_steps"]), "sustained": float(A["sustained"])}
+            self.adapt = {"tau": float(A["tau_steps"]), "sustained": float(A["sustained"]),
+                          "slow_tau": float(A["slow_tau_steps"]) if cfg.receptor_slow_adaptation else None}
         self.adapt_state = np.zeros(N_TOUCH)               # body order
+        self.slow_state = np.zeros(N_TOUCH)                # body order; entry 48 (slow baseline)
         self.receptor_output = np.zeros(N_TOUCH)           # channel order, after the threshold
         self.delays = None
         if cfg.touch_timing_shuffle:
@@ -241,6 +243,7 @@ class World:
         self._sense_hist.clear()
         raw = self._pressures(raw=True)
         self.adapt_state = _clip(raw.max(axis=0), 0.0, 1.0)      # adapted to the present
+        self.slow_state = self.adapt_state.copy()                # slow baseline too (entry 48)
         # The timing-shuffle delay line is not refilled: each channel is the experienced output
         # stream shifted by its fixed delay, across segment boundaries too, so its own statistics
         # are kept even when a delay is longer than a segment.
@@ -425,13 +428,24 @@ class World:
         """Receptor output (body order) from physical pressure ``p`` before the threshold.
 
         With ``receptor_adaptation`` (change log 36): a <- a + (p - a) / tau, then
-        r = clip(|p - a| + sustained * min(p, a), 0, 1); the 0.05 threshold follows."""
+        r = clip(|p - a| + sustained * min(p, a), 0, 1); the 0.05 threshold follows.
+        With ``receptor_slow_adaptation`` (change log 48) a slow baseline b <- b + (p - b) / slow_tau
+        follows the pressure too, and only the sustained pressure above it is signalled:
+        r = clip(|p - a| + sustained * max(min(p, a) - b, 0), 0, 1)."""
         if self.adapt is not None:
             a = self.adapt_state
+            slow_tau = self.adapt["slow_tau"]
+            b = self.slow_state
             if update:
                 a = a + (p - a) / self.adapt["tau"]
                 self.adapt_state = a
-            p = _clip(np.abs(p - a) + self.adapt["sustained"] * np.minimum(p, a), 0.0, 1.0)
+                if slow_tau is not None:
+                    b = b + (p - b) / slow_tau
+                    self.slow_state = b
+            held = np.minimum(p, a)
+            if slow_tau is not None:
+                held = np.maximum(held - b, 0.0)
+            p = _clip(np.abs(p - a) + self.adapt["sustained"] * held, 0.0, 1.0)
         return np.where(p >= self.touch_threshold, p, 0.0)
 
     def _hand_head(self) -> tuple[bool, float]:
@@ -506,6 +520,7 @@ class World:
         self.breath_on, self.breath_left, self.breath_signal = False, 0, 0.0
         self.walk_on, self.walk_left, self.rock = False, 0, np.zeros(2)
         self.adapt_state = np.zeros(N_TOUCH)
+        self.slow_state = np.zeros(N_TOUCH)
         if self.delays is not None:
             self._touch_ring[:] = 0.0
             self._ring_pos = 0
@@ -615,7 +630,8 @@ class World:
                 "rev2": {"dev_age": self.dev_age, "hour": self.hour, "time_s": self.time_s,
                          "breath": [int(self.breath_on), self.breath_left, self.breath_signal],
                          "walk": [int(self.walk_on), self.walk_left], "rock": self.rock.copy(),
-                         "adapt_state": self.adapt_state.copy(), "receptor_output": self.receptor_output.copy(),
+                         "adapt_state": self.adapt_state.copy(), "slow_state": self.slow_state.copy(),
+                         "receptor_output": self.receptor_output.copy(),
                          "ring": self._touch_ring.copy() if self.delays is not None else np.zeros(0),
                          "ring_pos": self._ring_pos if self.delays is not None else 0,
                          "ring_pushes": self._ring_pushes if self.delays is not None else 0,
@@ -648,6 +664,7 @@ class World:
             self.walk_on, self.walk_left = bool(int(w[0])), int(w[1])
             self.rock = np.array(r2["rock"], float)
             self.adapt_state = np.array(r2["adapt_state"], float)
+            self.slow_state = np.array(r2.get("slow_state", np.zeros(N_TOUCH)), float)
             self.receptor_output = np.array(r2["receptor_output"], float)
             if self.delays is not None:
                 self._touch_ring = np.array(r2["ring"], float)

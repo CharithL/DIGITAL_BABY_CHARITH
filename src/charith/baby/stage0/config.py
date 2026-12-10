@@ -100,6 +100,7 @@ class Stage0Config:
     breathing_movements: bool = False  # world: fetal breathing moves the back's indentation (entry 35)
     maternal_day: bool = False         # 24-h maternal clock: evening activity, walking, left side at night
     receptor_adaptation: bool = False  # world: receptors adapt to sustained pressure (entry 36)
+    receptor_slow_adaptation: bool = False  # world: the sustained part adapts to a slow baseline (entry 48)
     waves_only: bool = False           # the touch map and its normaliser get only the skin waves (entry 39)
     touch_timing_shuffle: bool = False  # each receptor reaches the agent with its own fixed delay (entry 39)
     params: Mapping[str, Any] = field(default_factory=dict)
@@ -119,6 +120,9 @@ class Stage0Config:
                 raise ConfigError(f"{f.name} must be one of {CHOICES[f.name]}, got {value!r}")
         if not isinstance(self.params, Mapping):
             raise ConfigError("params must be a mapping")
+        if self.receptor_slow_adaptation and not self.receptor_adaptation:
+            raise ConfigError("receptor_slow_adaptation acts on the sustained term of receptor_adaptation "
+                              "(change log 48): switch both on, or neither")
         if self.touch_timing_shuffle and self.exposure == "legacy":
             raise ConfigError("touch_timing_shuffle needs the exposure ladder (its delay lines are "
                               "prefilled before the first segment, change log 43)")
@@ -163,7 +167,8 @@ FLAG_NAMES: tuple[str, ...] = tuple(f.name for f in fields(Stage0Config) if f.na
 
 # Flags whose default.yaml value (revision 2) differs from the dataclass default (revision 1).
 REVISION_2_FLAGS: dict[str, Any] = {"schedule": "realistic", "exposure": "R0", "breathing_movements": True,
-                                    "maternal_day": True, "receptor_adaptation": True}
+                                    "maternal_day": True, "receptor_adaptation": True,
+                                    "receptor_slow_adaptation": True}
 # The revision-1 values of those flags: a config with these overrides behaves as revision 1 did.
 LEGACY_FLAGS: dict[str, Any] = {name: getattr(Stage0Config, name) for name in REVISION_2_FLAGS}
 NEW_FLAG_NAMES: tuple[str, ...] = (*REVISION_2_FLAGS, "waves_only", "touch_timing_shuffle")

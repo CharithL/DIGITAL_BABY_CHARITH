@@ -200,7 +200,7 @@ def test_walking_by_day_and_left_side_at_night():
 
 # --- B: receptor adaptation, timing shuffle -----------------------------------------------------
 def test_adaptation_transients_and_sustained_fifteen_percent():
-    w = _world()
+    w = _world(receptor_slow_adaptation=False, params={"adaptation": {"tau_steps": 100}})   # entry 36
     p = np.zeros(48)
     p[5] = 0.5
     first = w._receptor_output(p, update=True)[5]
@@ -215,8 +215,43 @@ def test_adaptation_transients_and_sustained_fifteen_percent():
     assert np.all(quiet == 0.0)                                      # 0.15 x 0.2 = 0.03 < threshold
 
 
+def test_slow_adaptation_signals_only_pressure_above_a_slow_baseline():
+    """Change log 48: steady pressure fades below threshold over the slow time constant; onsets,
+    releases and a rise above the slow baseline are still signalled."""
+    w = _world()
+    tau, slow = w.adapt["tau"], w.adapt["slow_tau"]
+    assert slow == 1500
+    p = np.zeros(48)
+    p[5] = 0.8
+    first = w._receptor_output(p, update=True)[5]
+    assert tau == 25
+    a1 = 0.8 / tau
+    assert first == pytest.approx(0.8 - a1 + 0.15 * max(a1 - 0.8 / slow, 0.0))   # onset transient
+    for _ in range(3000):                                            # 2 slow time constants
+        held = w._receptor_output(p, update=True)[5]
+    a, b = w.adapt_state[5], w.slow_state[5]
+    assert 0.0 < 0.15 * (min(0.8, a) - b) < 0.05 and held == 0.0     # faded below the 0.05 threshold
+    w.adapt_state[:] = 0.2                                           # adapted to 0.2, then pressed to 1.0
+    w.slow_state[:] = 0.2
+    p[5] = 1.0                                                       # a rise above the slow baseline
+    for _ in range(150):
+        rise = w._receptor_output(p, update=True)[5]
+    a, b = w.adapt_state[5], w.slow_state[5]
+    assert rise == pytest.approx(abs(1.0 - a) + 0.15 * (a - b)) and rise > 0.1
+    release = w._receptor_output(np.zeros(48), update=True)[5]
+    assert release > 0.9                                             # off transient kept
+    with pytest.raises(ConfigError):
+        cfg_with(receptor_adaptation=False)                          # slow needs the fast stage
+
+
+def test_slow_adaptation_starts_a_segment_adapted():
+    w = _world()
+    w.begin_segment(0.9, 3.0)
+    np.testing.assert_array_equal(w.slow_state, w.adapt_state)
+
+
 def test_adaptation_changes_receptor_output_not_physical_contact():
-    a, b = _world(seed=2), _world(seed=2, receptor_adaptation=False)
+    a, b = _world(seed=2), _world(seed=2, receptor_adaptation=False, receptor_slow_adaptation=False)
     for w in (a, b):
         w.begin_segment(0.5, 3.0)
     cmd = MotorCommand(np.full(8, 0.3, np.float32))

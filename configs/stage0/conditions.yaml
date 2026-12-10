@@ -15,12 +15,14 @@ conditions:
   # revision-1 womb and the S1 world stay as named conditions (S2 clock and motor, no adaptation,
   # breathing or maternal day; schedule v1 keeps the 5,000-step wave pre-phase).
   waves_only: {waves_only: true}
-  no_receptor_adaptation: {receptor_adaptation: false}
+  no_receptor_adaptation: {receptor_adaptation: false, receptor_slow_adaptation: false}
+  no_receptor_slow_adaptation: {receptor_slow_adaptation: false}   # entry 48: the entry-36 receptor
   no_maternal_day: {maternal_day: false}
   touch_timing_shuffle: {touch_timing_shuffle: true}
-  womb_v1: {schedule: v1, breathing_movements: false, maternal_day: false, receptor_adaptation: false}
+  womb_v1: {schedule: v1, breathing_movements: false, maternal_day: false, receptor_adaptation: false,
+            receptor_slow_adaptation: false}
   contact_collision: {contact_model: collision, schedule: v1, breathing_movements: false, maternal_day: false,
-                      receptor_adaptation: false}        # the S1 world: roomy ellipse, collision-only contact
+                      receptor_adaptation: false, receptor_slow_adaptation: false}        # the S1 world: roomy ellipse, collision-only contact
   env_bed_collision: {environment: bed, contact_model: collision}
   env_open_collision: {environment: open, contact_model: collision}
   env_womb_rigid_collision: {environment: womb_rigid, contact_model: collision}

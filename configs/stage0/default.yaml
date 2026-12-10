@@ -41,6 +41,7 @@ exposure: R0                      # legacy (one run, age = t / total_steps) | R0
 breathing_movements: true
 maternal_day: true
 receptor_adaptation: true
+receptor_slow_adaptation: true    # entry 48: the sustained term adapts to a slow baseline
 waves_only: false
 touch_timing_shuffle: false
 
@@ -304,8 +305,9 @@ params:
   skin_waves:                 # touch_protomap with schedule realistic: no pre-phase
     fade_weeks: [24.0, 35.0]  # active sleep only, rate x max(0, 1 - (g - 24) / 11) (linear fade: assumption)
   adaptation:                 # entry 36, receptor_adaptation (world)
-    tau_steps: 100            # 2 s (assumption)
+    tau_steps: 25             # 0.5 s (assumption; entry 36 had 2 s, changed by entry 48)
     sustained: 0.15           # share of sustained pressure still signalled (assumption)
+    slow_tau_steps: 1500      # entry 48, receptor_slow_adaptation: slow baseline, 30 s (assumption)
   timing_shuffle:             # entry 39, touch_timing_shuffle (world)
     L: 100                    # PLACEHOLDER until step 4: 99th percentile of physical contact-episode length, rounded up to 100
     span: [1, 4]              # each channel's delay uniform in [L, 4L] steps, drawn once per run

@@ -2,6 +2,7 @@
 # Thresholds and schedules are fitted on calibration seeds and judged on held-out seeds.
 seeds:
   calibration: [101, 102, 103]
+  calibration_extra: [104, 105, 106]   # entry 50: T1/T3 noise check on new calibration seeds (never used before)
   heldout: [1, 2, 3, 4, 5]
   heldout_r2: [201, 202, 203, 204, 205, 206, 207, 208, 209, 210,
                211, 212, 213, 214, 215, 216, 217, 218, 219, 220]   # revision 2 (change log 38): never used before

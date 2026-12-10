@@ -139,7 +139,7 @@ def parse_seeds(text: str, conds) -> list[tuple[int, str]]:
         elif part == "calibration":
             out += [(s, "calibration") for s in conds.calibration_seeds]
         elif part in conds.seed_sets:                      # any named seed set, e.g. heldout_r2
-            out += [(s, "calibration" if part == "calibration" else "heldout") for s in conds.seeds(part)]
+            out += [(s, "calibration" if part.startswith("calibration") else "heldout") for s in conds.seeds(part)]
         elif part:
             s = int(part)
             role = "calibration" if s in conds.calibration_seeds else "heldout"

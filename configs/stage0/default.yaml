@@ -309,7 +309,7 @@ params:
     sustained: 0.15           # share of sustained pressure still signalled (assumption)
     slow_tau_steps: 1500      # entry 48, receptor_slow_adaptation: slow baseline, 30 s (assumption)
   timing_shuffle:             # entry 39, touch_timing_shuffle (world)
-    L: 100                    # PLACEHOLDER until step 4: 99th percentile of physical contact-episode length, rounded up to 100
+    L: 100                    # entry 50: frozen at the pooled receptor-output L(b) = 100 (Charith's choice, entry 43)
     span: [1, 4]              # each channel's delay uniform in [L, 4L] steps, drawn once per run
   anticipation:               # entry 38 (evaluator; after Reissland et al. 2014)
     horizons: [3, 1, 10]      # d = 3 primary

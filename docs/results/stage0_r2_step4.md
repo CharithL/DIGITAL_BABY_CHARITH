@@ -80,3 +80,29 @@ raw value is used for every channel.
 
 Median 23, 23 and 22 steps for seeds 101, 102 and 103. This is the value that entry 38
 freezes at step 4 for `anticipation.latency`.
+
+## T7 fix: re-run after change log 48 (entry 49)
+
+Commit `0359e26` (clean tree), same venv and command as above, FULL only, output `runs/r2_t7`
+(3 runs on 4 cores, 3.3 h each). The receptor has a 30 s slow baseline for its sustained term
+and a 0.5 s fast stage.
+
+| Target | 101 | 102 | 103 |
+|---|---|---|---|
+| **T7 adaptation** | **met, 99.3%** | **met, 99.3%** | **met, 99.3%** |
+| T2, T5, T6 | met | met | met |
+| T1, T3, T4 | unchanged from above (same values to the last digit; the change is downstream of the world schedule) | | |
+
+Physical contact is identical to the entry-47 runs (touch 99.9%, 72.2–72.3% without torso,
+ratio 26–28×). Receptor output now reports touch on 67–69% of steps (43% without the torso),
+down from 99.6–99.7% (70%). Sustained contact of the limbs on the wall now fades below threshold
+over the slow time constant. This is not a target, but the learners will see it from now on.
+
+Ablation (pilot, one segment per week, 480,000 steps, seeds 101–103): `no_receptor_slow_adaptation`
+gives T7 44.0%, 45.7%, 46.2%, against 99.2–99.5% for FULL in the same pilot. The slow baseline
+earns its place.
+
+The receptor-output L(b) changes because the output changed. Pooled it is 100, and every limb
+region and the head are 100. The raw torso value is now 10,900, which settles. With the rhythms
+removed, the torso is 100. L(a), from physical contact, is unchanged at 2,300. The choice of L is
+still Charith's. Latency medians are unchanged at 23, 23 and 22.

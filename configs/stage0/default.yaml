@@ -1,0 +1,321 @@
+# Stage 0 defaults: every flag of Stage0Config (guide Appendix A) plus all numeric parameters.
+# This file is the single source of parameter defaults. Overrides may only change keys that exist.
+total_steps: 50000
+dt_ms: 20
+environment: womb
+contact_model: continuous         # continuous | collision (the S1 world, kept as a condition)
+self_contact: true
+twitches: true
+weak_early_muscle: true
+body_map: true
+body_map_input: split             # split: touch map (48 channels, like 3b) + position map (16, like 3a) | joint
+touch_protomap: true              # spontaneous skin waves before movement (Anton-Bolanos et al. 2019)
+homeostasis: true
+three_factor: true
+surprise_modulation: false
+forward_model: true
+efference_copy: true
+efference_shuffle: false
+temporal_memory: delays
+attribution: true
+lateral_dynamics: false           # S6 parked until S3.5 passes: the S3 Gaussian neighbourhood drives the map
+inhibition_maturation: true
+gain_schedule: true
+plasticity_schedule: true
+waves: false                      # S7 parked (work in progress): the visual pathway is not wired into Stage0Agent
+wave_structure: real
+wave_direction_bias: false
+visual_plasticity: false          # S7 parked
+audition: true
+prenatal_filter: waveform
+heartbeat: true
+caregiver_exposure: true
+speech_source: synthetic
+pairing_shuffle: false
+replay: false
+consolidation: true
+# Revision 2 (change log 33-40). The dataclass defaults keep revision 1 (so its snapshots replay
+# unchanged); these values switch revision 2 on.
+schedule: realistic               # v1: S2 clock and motor, linear cramp, wave pre-phase | realistic: entry 35
+exposure: R0                      # legacy (one run, age = t / total_steps) | R0, R1, R2 (entry 37) | test
+breathing_movements: true
+maternal_day: true
+receptor_adaptation: true
+receptor_slow_adaptation: true    # entry 48: the sustained term adapts to a slow baseline
+waves_only: false
+touch_timing_shuffle: false
+
+params:
+  log:
+    chunk_steps: 1000
+    receptor_output: false    # exposure ladder: also log the 48 receptor outputs per logged step (change log 43)
+  probes:
+    every: 0                  # periodic probe battery every N steps (0 = final probe only)
+    body_map:
+      repetitions: 10         # touches per body region
+      receptors: 3            # receptors per touch (a receptor and its nearest region members)
+      pressure: 0.7
+      shuffles: 100           # shuffled receptor-to-region labels (counts per region kept)
+      sigma_scale: 0.5        # response exp(-d2 / sigma2), sigma2 = scale x median d2 (validated)
+      si_threshold: 0.5       # single-part unit: SI > threshold (declared)
+    twitch:                   # isolated-twitch probe, same count at every age
+      amplitude: 0.7          # x muscle(age)
+      direction: 1.0
+      twitch_steps: 2
+      window: 4
+      rise: 0.1               # a unit joins the burst if its activity rises by more than this
+      top_k: 4                # specific component: mean rise of the most responsive units
+
+  # ---- S1: world, body, environments, skin, proprioception -------------------------------
+  world:
+    substeps: 4
+    settle_steps: 150          # zero-torque settling at reset (not experience)
+    friction_eps: 0.05         # rad/s: smoothing of Coulomb friction on a support
+    max_sensory_delay: 20      # longest delayed-feedback intervention supported
+  body:
+    midline_x: 16.0
+    torso: {bottom_y: 12.6, top_y: 18.6, radius: 1.6}
+    head: {center_y: 21.4, radius: 2.0}
+    shoulder: {dx: 1.9, y: 18.2}
+    hip: {dx: 1.1, y: 12.6}
+    arm: {lengths: [3.0, 3.2], radius: 0.55, masses: [0.05, 0.04]}
+    leg: {lengths: [3.5, 3.7], radius: 0.65, masses: [0.07, 0.05]}
+    limits:
+      shoulder: [-2.2, 2.3]
+      elbow: [0.0, 2.7]
+      hip: [-2.3, 1.2]
+      knee: [0.0, 2.6]
+    rest: {shoulder: 0.0, elbow: 2.3, hip: -0.6, knee: 1.8}   # flexed, fetal posture
+    inertia: {root: 0.05, distal: 0.02}
+    stiffness: {root: 0.3, distal: 0.2}       # passive tone towards the rest posture
+    joint_damping: {root: 0.05, distal: 0.03}
+    torque_max: {root: 3.0, distal: 1.5}      # torque at |command| = 1
+  # The planar body is seen from the front, so the bed is the plane itself: full gravity (4.0)
+  # acts normal to it and presses the body onto a flat rigid support, open above.
+  # support_friction = friction coefficient (0.5) x normal gravity. In fluid, in-plane gravity
+  # is weak (buoyancy-like) and there is no support.
+  environments:
+    womb:       {wall: ellipse, soft: true,  gravity: 0.15, support_friction: 0.0, damping: {root: 0.25, distal: 0.12}}
+    womb_rigid: {wall: ellipse, soft: false, gravity: 0.15, support_friction: 0.0, damping: {root: 0.25, distal: 0.12}}
+    bed:        {wall: none,    soft: false, gravity: 0.0,  support_friction: 2.0, damping: {root: 0.02, distal: 0.01}}
+    open:       {wall: none,    soft: false, gravity: 0.15, support_friction: 0.0, damping: {root: 0.25, distal: 0.12}}
+  wall:
+    ellipse: {center: [16.0, 15.5], axes: [6.0, 8.8]}   # rest posture clears it by ~0.37
+    soft_k: 6.0               # penalty stiffness of the soft wall
+    soft_c: 0.3
+    full_depth: 0.5           # soft-wall penetration giving pressure 1
+    rigid_tolerance: 0.02
+  contact:                    # contact_model: continuous (S1 revision; change log entries 17-24)
+    wall_k: 1.5               # soft-wall stiffness (the collision wall uses wall.soft_k = 6.0); fitted, entry 24
+    wall_c: 0.3
+    full_depth: 0.15          # indentation giving pressure 1 (collision wall: wall.full_depth = 0.5)
+    cramp: [1.0, 0.92]        # ellipse axes x scale at age 0 (24 weeks, the S1 room) and age 1 (40 weeks); fitted, entry 24
+    drift:                    # the wall moves around the fixed trunk (Ornstein-Uhlenbeck, stationary sd)
+      tau_steps: 500          # 10 s
+      smooth_steps: 50        # low-pass of the OU path (1 s), so patches shift smoothly, not jitter
+      offset_sd: 0.06         # wall centre, arena units
+      angle_sd: 0.03          # wall rotation, radians
+    back:                     # out-of-plane wall on the back and buttocks (the 6 torso receptors)
+      depth: [0.03, 0.09]     # mean indentation at age 0 and age 1 (pressure = depth / full_depth)
+      depth_sd: 0.02          # drift of the indentation (same tau)
+      tilt_sd: 0.01           # roll and pitch: indentation change per arena unit from the torso centre
+      bed_depth: 0.075        # supine bed: the mattress presses the back with a constant indentation
+    spread: 0.6               # skin: Gaussian width (arena units) of pressure spread within one segment
+    wall_points: 9            # wall indentation sampled at this many points along each limb segment
+  skin:
+    head_angles_deg: [-30, -55, 210, 235, 10, 170, 55, 125, 90, 270]
+    cheek_angles_deg: [-30, -55, 210, 235]
+    head_rho: 0.5             # rim spread (Gaussian width) of one head contact
+    torso_points: [[-1.0, 13.6], [1.0, 13.6], [-1.0, 15.6], [1.0, 15.6], [-1.0, 17.6], [1.0, 17.6]]
+    torso_rho: 0.6
+    arm_upper: [0.3, 0.6, 0.9]
+    arm_lower: [0.2, 0.45, 0.65, 0.8, 0.9, 1.0]
+    leg_upper: [0.3, 0.6, 0.9]
+    leg_lower: [0.35, 0.7, 0.88, 1.0]
+    self_k: 5.0               # skin-on-skin penalty stiffness
+    self_c: 0.2
+    self_full_depth: 0.4
+    threshold: 0.05           # receptor threshold: weaker pressure reads as no touch
+  proprio:
+    enabled: true             # false: proprioceptive channels carry only noise (S5 control)
+    noise_sd: 0.01
+    velocity_scale: 4.0       # rad/s mapped to 1
+    delay_steps: 1
+    pairing_shuffle_offset: [1000, 3000]   # steps; drawn once per run
+
+  # ---- S2: clock and motor generator ------------------------------------------------------
+  clock:
+    shares: {active_sleep: 0.60, quiet_rest: 0.25, wake_like: 0.15}   # an assumption
+    mean_steps: {quiet_rest: 250, wake_like: 150}   # active-sleep mean is derived from the shares
+    duration_shape: 8.0       # gamma shape of episode durations
+    gestational_weeks: [24, 40]   # reporting convention only
+  motor:
+    muscle_start: 0.3         # torque scale at age 0 when weak_early_muscle is on
+    twitch:
+      rate: {active_sleep: 0.06, quiet_rest: 0.003, wake_like: 0.0}   # onset probability per step
+      amplitude:
+        active_sleep: [0.4, 1.0]
+        quiet_rest: [0.1, 0.3]
+        wake_like: [0.0, 0.0]
+      duration_probs: [0.4, 0.4, 0.2]   # 1, 2, 3 steps
+      joint_refractory: [8, 20]
+      global_gap: [2, 5]
+      bout_rate: 0.004        # coordinated bouts, active sleep only
+      bout_size: [2, 4]
+    wake:
+      amplitude: 0.35
+      tau_steps: 8
+      shared_fraction: 0.6    # share of each joint's drive common to its limb
+      episode_steps: 40
+      pause_steps: 20
+    continuous:               # twitches=False: matched-budget substitute
+      pace: 0.1               # share of the owed budget paid each step
+      tau_steps: 10
+
+  # ---- S3: body map ---------------------------------------------------------------------
+  body_sense:                 # normalised sensory vector z = [touch 48, proprio 16]
+    norm_tau: 5000            # steps; causal running mean / pooled variance
+    var_floor: {touch: 1.0e-6, proprio: 1.0e-4}   # floors only guard against 0; the clip bounds rare channels
+    clip: 8.0
+    touch_weight: 1.0         # body-map input = weight / sqrt(channels) x z, per modality
+    proprio_weight: 1.0
+  body_map:                   # S3 calibration (seeds 101-103, 54 settings): none beat the null
+    sheet: [8, 8]
+    init_sd: 0.02
+    eta0: 0.05
+    radius: [3.0, 0.7]        # Gaussian neighbourhood (sheet units), immature -> mature (S3 path)
+    lambda_usage: 4.0         # usage homeostasis (additive); 100 turns learning into round-robin
+    usage_beta: 0.001
+    drive_sigma2: 2.0         # feedforward drive exp(-||x - w||^2 / sigma2)
+    touch_gate: 0.05          # touch learns only when some receptor is this far from its running mean (pressure units)
+  protomap:                   # touch_protomap: skin waves in an early active-sleep phase before movement starts
+    steps: 5000               # wave phase length (100 s); the touch map at its end is the waves-only map
+    reference_posture: {shoulder: 0.0, elbow: 0.0, hip: -1.2, knee: 0.0}   # limbs extended: distance ~ along the skin
+    speed: 0.25               # front speed, arena units per step
+    width: 0.5                # front thickness (Gaussian sd), arena units
+    max_radius: 2.0           # a wave dies out at this distance from its origin
+    gap: [4, 12]              # silent steps between waves
+    amplitude: 0.5            # activity of a receptor on the front (pressure-like units)
+    cutoff: 0.05              # activity below this is zero (as the receptor threshold)
+  modulator:
+    state_gain: {active_sleep: 1.0, quiet_rest: 0.2, wake_like: 0.5}
+    kappa: 1.0                # used only when surprise_modulation is on
+    surprise_cap: 3.0
+  # ---- S4: forward model and its action-blind twin -----------------------------------------
+  predictor:
+    horizons: [1, 3, 10]
+    delays: 6                 # phi = [1, s_t..s_{t-5}, a_t..a_{t-5}]
+    eta: 0.2                  # NLMS step
+    huber_delta: 1.0
+    var_tau: 1000             # running per-modality residual variance
+    var_floor: 0.0001
+    shuffle_lag: [200, 2000]  # efference_shuffle: action trace lag, drawn once per run
+    reservoir:
+      units: 128
+      density: 0.1
+      spectral_radius: 0.9
+      input_scale: 0.3
+      input_density: 0.2
+      leak: 0.3
+  # ---- S5: attribution, orienting readout, interventions ----------------------------------
+  attribution:                # operational thresholds, fitted on calibration seeds; never learned
+    tau_E: 0.0
+    s_E: 1.0
+    tau_R: 2.0
+    s_R: 0.5
+  orienting:
+    gain: 1.0
+    attenuation: 0.8          # same reflex for self and external touch; only p_self differs
+  interventions:
+    session_steps: 8000       # sealed end-of-run test session (0 = none); 8000 so balanced event sets are not thin
+    block_steps: 500          # alternating active-sleep / wake-like blocks
+    gap_steps: [30, 60]       # steps between intervention starts
+    cheek_share: 0.3          # share of wake-block interventions that are external cheek touches
+    passive_torque: 0.5       # command units x joint torque_max
+    passive_steps: [2, 4]
+    silent_margin: 6          # motor generator held silent this much longer than the push
+    delay_steps: 5
+    delay_window: 40
+    patch_half_width: 0.5     # radians of the ellipse removed
+    patch_steps: 40
+    touch_pressure: 0.5
+    touch_radius: 0.8
+    touch_steps: [3, 6]
+  # ---- S6: maturation and E/I lateral dynamics ---------------------------------------------
+  lateral:
+    steps: 12                 # settling steps per observation
+    dt: 1.0
+    exc: {weight: 0.35, sigma: 1.0}   # narrow recurrent excitation
+    inh: {weight: 1.0, sigma: 3.0}    # broad inhibition (row-normalised)
+    saturation: 1.0
+    active_threshold: 0.2     # a unit is active if its peak settled activity exceeds this
+    drive_kappa: 0.5          # scale-free drive: exp(-(d2 - min d2) / (kappa x median))
+  maturation:
+    switch: {hearing: 0.30, touch: 0.55, vision: 0.80}   # hearing first, vision last
+    width: {hearing: 0.08, touch: 0.08, vision: 0.08}
+    off_m: 0.5                # a dial whose schedule is off is held at its m = 0.5 value
+    plasticity_floor: 0.1     # learning-rate floor, as a share of the starting rate
+    inhibition: {g_I: [0.5, 4.0], tau_I: [8.0, 1.0]}   # immature -> mature, chosen from stage0_ei_sweep
+    gain: [1.5, 1.0]          # input gain, immature -> mature (S6)
+
+  # ---- Revision 2 (change log 33-40; values marked (assumption) there are assumptions) -------
+  exposure:                   # entry 37: experience segments spaced evenly over 24 -> 40 weeks
+    R0: {segments: 16, segment_steps: 3125, slots: 16}      # 62.5 s per week: 50,000 steps
+    R1: {segments: 192, segment_steps: 30000, slots: 12}    # 12 x 10 min per week: 5.76 M steps (32 h)
+    R2: {segments: 672, segment_steps: 30000, slots: 6}     # 6 x 10 min per day: 20.16 M steps (112 h)
+    test: {segments: 16, segment_steps: 25, slots: 16}      # unit tests only
+    log_segments_per_week: 1  # R1, R2: per-step logs of the first segment of each week (R0: every step)
+    settle_steps: 50          # between segments the body settles unobserved, motor silent (1 s)
+  womb_clock:                 # entry 35 A, states (agent clock); episode means in minutes
+    switch_week: 32
+    early: {active_sleep: 42.0, quiet_rest: 58.0}           # activity / quiescence, alternating
+    late: {active_sleep: 60.0, quiet_rest: 45.0, wake_like: 30.0}
+    wake_probability: 0.3333333333333333                    # w without maternal_day: 60 / 30 / 10%
+    duration_shape: 8.0
+  womb_motor:                 # entry 35 A, movement (agent motor generator)
+    twitch_rate_per_s: 0.5    # isolated single-joint twitches, active sleep only, every age (assumption)
+    bout_rate_per_s: 0.05     # coordinated bouts, active sleep only
+    twitch_amplitude: [0.4, 1.0]
+    duration_probs: [0.4, 0.4, 0.2]   # 1, 2, 3 steps
+    bout_size: [2, 4]
+    gm_duration_s: [3.0, 9.0]  # general movements: mean duration at 24 and 40 weeks, linear (assumption)
+    gm_shape: 8.0
+    presence: [0.17, 0.07]     # movement present at 24 and 40 weeks, linear, twitch time included
+  breathing:                  # entry 35 A, breathing_movements (world)
+    start_week: 28            # none earlier (assumption)
+    on_min: 10.0              # episodes: 10 min on, 17 off -> 37% of time (assumption on lengths)
+    off_min: 17.0
+    rate_hz: 0.8              # 48 per minute
+    amplitude: 0.01           # back indentation, +- (assumption: +-7% of full depth)
+  maternal:                   # entry 35 A, maternal_day
+    gm_amplitude: 0.3         # general-movement rate x (1 + a cos(2 pi (h - peak) / 24)) (amplitude: assumption)
+    gm_peak_hour: 21.0
+    day_hours: [7.0, 23.0]    # walking by day; on her left side at night
+    walk_on_min: 5.0
+    walk_share: 0.15          # of daytime
+    walk_hz: 1.8
+    walk_amplitude: 0.04      # arena units, along the wall's long axis (assumption)
+    night_shift: 0.15         # arena units, lateral (assumption)
+    wake_probability_night: 0.83
+    wake_probability_day: 0.083
+  space:                      # entry 35 A: wall scale s(g) from fluid and fetus volume (litres; assumption)
+    fluid: {weeks: [24, 33, 38, 39, 40], litres: [0.5, 0.8, 1.0, 1.0, 0.8]}
+    fetus: {weeks: [24, 28, 33, 38, 39, 40], litres: [0.6, 1.1, 2.0, 3.1, 3.3, 3.45]}
+    scale: [1.0, 0.92]        # s(24) = the S1 room; s(40) = the fitted end value (entry 24)
+  skin_waves:                 # touch_protomap with schedule realistic: no pre-phase
+    fade_weeks: [24.0, 35.0]  # active sleep only, rate x max(0, 1 - (g - 24) / 11) (linear fade: assumption)
+  adaptation:                 # entry 36, receptor_adaptation (world)
+    tau_steps: 25             # 0.5 s (assumption; entry 36 had 2 s, changed by entry 48)
+    sustained: 0.15           # share of sustained pressure still signalled (assumption)
+    slow_tau_steps: 1500      # entry 48, receptor_slow_adaptation: slow baseline, 30 s (assumption)
+  timing_shuffle:             # entry 39, touch_timing_shuffle (world)
+    L: 100                    # entry 50: frozen at the pooled receptor-output L(b) = 100 (Charith's choice, entry 43)
+    span: [1, 4]              # each channel's delay uniform in [L, 4L] steps, drawn once per run
+  anticipation:               # entry 38 (evaluator; after Reissland et al. 2014)
+    horizons: [3, 1, 10]      # d = 3 primary
+    lookback: 10              # P_{T-d}(d) - P_{T-d-10}(d)
+    command_window: 10        # an arm command in the previous 10 steps makes a hand-face contact self-made
+    control_window: 20        # control: an arm movement onset with no hand-face contact within 20 steps
+    latency: 23               # entry 53: frozen at step 4, median movement-to-contact latency (FULL, calibration)
+    max_latency: 50           # a contact further than this from the last arm-movement onset gives no latency
+    age_bins: [24, 28, 32, 36, 40]

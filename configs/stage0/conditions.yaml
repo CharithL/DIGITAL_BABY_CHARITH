@@ -1,0 +1,77 @@
+# Stage 0 condition sets: FULL plus one condition per row of guide Appendix A.
+# Thresholds and schedules are fitted on calibration seeds and judged on held-out seeds.
+seeds:
+  calibration: [101, 102, 103]
+  calibration_extra: [104, 105, 106]   # entry 50: T1/T3 noise check on new calibration seeds (never used before)
+  heldout: [1, 2, 3, 4, 5]
+  heldout_r2: [201, 202, 203, 204, 205, 206, 207, 208, 209, 210,
+               211, 212, 213, 214, 215, 216, 217, 218, 219, 220]   # revision 2 (change log 38): never used before
+
+conditions:
+  FULL: {}
+  env_bed: {environment: bed}
+  env_open: {environment: open}
+  env_womb_rigid: {environment: womb_rigid}
+  # Revision 2 (change log 33, 39): the six held-out conditions are FULL and the five below; the
+  # revision-1 womb and the S1 world stay as named conditions (S2 clock and motor, no adaptation,
+  # breathing or maternal day; schedule v1 keeps the 5,000-step wave pre-phase).
+  waves_only: {waves_only: true}
+  no_receptor_adaptation: {receptor_adaptation: false, receptor_slow_adaptation: false}
+  no_receptor_slow_adaptation: {receptor_slow_adaptation: false}   # entry 48: the entry-36 receptor
+  no_maternal_day: {maternal_day: false}
+  touch_timing_shuffle: {touch_timing_shuffle: true}
+  womb_v1: {schedule: v1, breathing_movements: false, maternal_day: false, receptor_adaptation: false,
+            receptor_slow_adaptation: false}
+  contact_collision: {contact_model: collision, schedule: v1, breathing_movements: false, maternal_day: false,
+                      receptor_adaptation: false, receptor_slow_adaptation: false}        # the S1 world: roomy ellipse, collision-only contact
+  env_bed_collision: {environment: bed, contact_model: collision}
+  env_open_collision: {environment: open, contact_model: collision}
+  env_womb_rigid_collision: {environment: womb_rigid, contact_model: collision}
+  env_bed_g25: {environment: bed, params: {environments: {bed: {support_friction: 1.25}}}}   # bed gravity 2.5 (change log 2)
+  env_bed_g25_collision: {environment: bed, contact_model: collision, params: {environments: {bed: {support_friction: 1.25}}}}
+  no_self_contact: {self_contact: false}
+  no_twitches: {twitches: false}
+  no_weak_early_muscle: {weak_early_muscle: false}
+  pairing_shuffle: {pairing_shuffle: true}
+  no_homeostasis: {homeostasis: false}
+  no_three_factor: {three_factor: false}
+  surprise_modulation: {surprise_modulation: true}
+  no_efference_copy: {efference_copy: false}
+  efference_shuffle: {efference_shuffle: true}
+  reservoir: {temporal_memory: reservoir}
+  no_lateral_dynamics: {lateral_dynamics: false}
+  no_inhibition_maturation: {inhibition_maturation: false}
+  no_gain_schedule: {gain_schedule: false}
+  no_plasticity_schedule: {plasticity_schedule: false}
+  no_waves: {waves: false}
+  wave_noise: {wave_structure: noise}
+  wave_spatial_shuffle: {wave_structure: spatial_shuffle}
+  wave_temporal_shuffle: {wave_structure: temporal_shuffle}
+  no_visual_plasticity: {visual_plasticity: false}
+  filter_envelope: {prenatal_filter: envelope}
+  filter_none: {prenatal_filter: none}
+  no_heartbeat: {heartbeat: false}
+  no_caregiver: {caregiver_exposure: false}
+  replay: {replay: true}
+  no_consolidation: {consolidation: false}
+  no_proprio: {params: {proprio: {enabled: false}}}   # S5 control: proprioception removed
+  body_map_joint: {body_map_input: joint}             # the S3 map on touch + position (probe: posture at its mean)
+  no_touch_protomap: {touch_protomap: false}
+  pairing_shuffle_joint: {body_map_input: joint, pairing_shuffle: true}   # the split cuts the pairing
+  # Module switches: not ablations; they make some metrics undefined.
+  module_off_body_map: {body_map: false}
+  module_off_forward_model: {forward_model: false}
+  module_off_attribution: {attribution: false}
+  module_off_audition: {audition: false}
+
+groups:
+  s35: [FULL, env_womb_rigid, env_bed, env_open, no_twitches, pairing_shuffle, no_weak_early_muscle]
+  s5: [FULL, no_efference_copy, efference_shuffle, no_proprio]
+  # held-out re-run after the review (S1 and S3 revisions, S4/S5 reporting): 4 environments
+  # (bed at both gravities), and in the womb the collision world, the joint map, the protomap off,
+  # the guide's three ablations (pairing shuffle on the joint map only) and the S5 controls
+  s35r: [FULL, env_womb_rigid, env_bed, env_bed_g25, env_open, contact_collision, body_map_joint,
+         no_touch_protomap, no_twitches, no_weak_early_muscle, pairing_shuffle_joint,
+         no_efference_copy, efference_shuffle, no_proprio]
+  # revision 2 held-out grid (change log 39): six conditions x heldout_r2
+  r2: [FULL, waves_only, no_touch_protomap, no_receptor_adaptation, no_maternal_day, touch_timing_shuffle]

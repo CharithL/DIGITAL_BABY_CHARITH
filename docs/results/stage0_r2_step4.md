@@ -142,3 +142,8 @@ sampling noise and nothing is refit. T4 was high on 101–103 and is low on 104�
 bin to the second (15.10% → 15.42%). Every other part is met, and the other five seeds meet T2.
 This is reported only. The named refit for T2 (the general-movement rate scale) has not been
 applied.
+
+**T2 follow-up (entry 52).** Over the six seeds, movement presence in weeks 24–26 averages 16.8%
+(SD 1.2 pp) against 16.4%. Weeks 38–40 average 7.9% against 7.6%. The age-bin means fall steadily:
+15.5, 13.5, 10.9 and 8.3%. Seed 104's second bin sits about 2 SD high. That is sampling noise,
+not a bias, so nothing is refit.

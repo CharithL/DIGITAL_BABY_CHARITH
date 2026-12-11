@@ -175,3 +175,22 @@ steadily with experience over these weeks. R0 (16 probes, weeks 24–40) shows t
 | R2 | about 530 h |
 
 Only R0 meets the rule on this machine.
+
+## Step 6: held-out grid at R0 (entries 55–56)
+
+Group `r2` (6 conditions) × held-out seeds 201–220 at R0, learners on, commit `46b741f`, 120 runs in 1 h 36 min on 4 cores. Analysis: `scripts/stage0_r2_heldout.py --grid runs/r2_heldout_R0` (entry 38's rules). Single-part fraction of the touch map with the run-wide S3 probe; null = shuffled-label 95th percentile.
+
+| Condition | Seeds beating null | Mean single-part | Mean null p95 | S3 (≥ 16/20 and mean) | FULL − condition, 95% CI | Verdict |
+|---|---|---|---|---|---|---|
+| FULL | 15/20 | 0.234 | 0.181 | **fail** (one seed short) | — | — |
+| waves_only | 17/20 | 0.077 | 0.021 | pass | +0.156 [+0.113, +0.200], t p = 4e-7, W p = 4e-6 | **shown** |
+| no_touch_protomap | 15/20 | 0.210 | 0.173 | fail | +0.023 [−0.006, +0.052], p = 0.11 | inconclusive |
+| no_receptor_adaptation | 17/20 | 0.152 | 0.095 | pass | +0.081 [+0.031, +0.132], p = 0.003 | **shown** |
+| no_maternal_day | 10/20 | 0.198 | 0.184 | fail | +0.036 [−0.024, +0.096], p = 0.23 | inconclusive |
+| touch_timing_shuffle | 4/20 | 0.173 | 0.203 | fail | +0.060 [+0.019, +0.101], p = 0.006 | **shown** |
+
+- **S3 fails for FULL by one seed** (15 of 20 against the bar of 16); the mean (0.234) beats the mean null (0.181). The per-region probe of revision 1 passes in 17 of 20.
+- **The womb's contribution is shown:** FULL's touch map has 0.156 more single-part units than the waves-only map, three times the smallest difference that matters. Receptor adaptation (+0.081) and receptor timing (+0.060) also matter; the protomap and the maternal day are inconclusive.
+- **Per-region selectivity** (mean single-part units per seed, FULL): left arm 4.9, torso 3.4, right arm 2.6, legs 2.1 each, **head 0**. No condition gives any unit preferring the face.
+- **Anticipation** (d = 3): index by age bin 0.002, 0.143, 0.030, 0.172; mean per-seed slope +0.035 (one-sided p = 0.08); action − twin gap −0.003 (p = 0.88). Not shown. FULL, `waves_only` and `no_touch_protomap` give identical anticipation, as expected: those flags change only the touch map, not the forward model.
+- **Learning curve** (FULL, single-part by week): 0.14 at week 24 to 0.235 at week 40, but the null rises too (0.10 to 0.18); seeds beating their null rise from 7 to 16 of 20 by the last week.

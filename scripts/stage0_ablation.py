@@ -12,7 +12,13 @@ to ``<out>/grid.json`` together with the git commit, the dirty flag and the nume
 Workers build their config from that snapshot only, so editing ``default.yaml`` mid-grid cannot
 mix configs. A dirty working tree is refused unless ``--allow-dirty`` is given, in which case
 the full diff (untracked files included) is saved as ``<out>/dirty.patch``. A folder that
-already holds a ``grid.json`` is never reused.
+already holds a ``grid.json`` is never reused for a new grid.
+
+Each run saves a checkpoint after every gestational week (``--no-checkpoint`` turns this off).
+After a crash or a machine restart, ``--resume --out <same folder>`` continues the grid: runs in
+the results file are kept and the others continue from their last checkpoint, with outputs
+identical to an uninterrupted run (change log 57). Resuming needs the commit the grid was
+launched from.
 """
 from __future__ import annotations
 
@@ -111,7 +117,7 @@ def config_from_snapshot(entry: dict) -> Stage0Config:
     return cfg
 
 
-def _one(grid_file: str, name: str) -> dict:
+def _one(grid_file: str, name: str, checkpoint: bool = True, resume: bool = False) -> dict:
     grid = json.loads(Path(grid_file).read_text(encoding="utf-8"))
     entry = next(r for r in grid["runs"] if r["name"] == name)
     cfg = config_from_snapshot(entry)
@@ -121,7 +127,8 @@ def _one(grid_file: str, name: str) -> dict:
     result = run_stage0(cfg, seed=entry["seed"], out_dir=run_dir, condition=entry["condition"],
                         meta={"seed_role": entry["seed_role"], "grid": entry["grid"],
                               "git_commit": prov["git_commit"], "git_dirty": prov["git_dirty"],
-                              "grid_file": GRID_FILE})
+                              "grid_file": GRID_FILE},
+                        checkpoint=checkpoint, resume=resume)
     return {"condition": entry["condition"], "grid": entry["grid"], "seed": entry["seed"],
             "seed_role": entry["seed_role"], "steps": cfg.total_steps, "config_digest": entry["digest"],
             "git_commit": prov["git_commit"], "git_dirty": prov["git_dirty"], "run_dir": str(run_dir),
@@ -162,7 +169,14 @@ def main(argv: list[str] | None = None) -> list[dict]:
     ap.add_argument("--rung", default=None, help="exposure rung (R0, R1, R2, test): sets exposure and total_steps")
     ap.add_argument("--allow-dirty", action="store_true",
                     help="launch from a dirty tree and save the full diff as <out>/dirty.patch")
+    ap.add_argument("--no-checkpoint", action="store_true",
+                    help="do not save the weekly run checkpoints (a crashed run then cannot resume)")
+    ap.add_argument("--resume", action="store_true",
+                    help="continue the grid already in --out: runs listed in its results file are kept, the "
+                         "others continue from their last weekly checkpoint (or start again without one)")
     args = ap.parse_args(argv)
+    if args.resume:
+        return _resume(args)
     if args.rung and args.steps:
         ap.error("--rung fixes the step count; do not pass --steps with it")
     conds = load_conditions()
@@ -188,9 +202,38 @@ def main(argv: list[str] | None = None) -> list[dict]:
                                                "provenance": prov, "runs": runs}), sort_keys=True, indent=1),
                          encoding="utf-8", newline="\n")
     results_path = Path(args.results) if args.results else out / "results.jsonl"
+    return _execute(grid_file, [r["name"] for r in runs], results_path, args.jobs,
+                    checkpoint=not args.no_checkpoint, resume=False)
+
+
+def _resume(args) -> list[dict]:
+    """Continue an interrupted grid with the launch's own config snapshots. The code must be the
+    commit the grid was launched from, or the resumed runs would mix code versions."""
+    grid_file = Path(args.out) / GRID_FILE
+    if not grid_file.exists():
+        raise SystemExit(f"{grid_file} does not exist: nothing to resume")
+    grid = json.loads(grid_file.read_text(encoding="utf-8"))
+    prov = provenance()
+    if prov["git_commit"] != grid["provenance"]["git_commit"]:
+        raise SystemExit(f"grid was launched at {grid['provenance']['git_commit']}, the tree is at "
+                         f"{prov['git_commit']}: check that commit out to resume")
+    if prov["git_dirty"] and not args.allow_dirty:
+        raise SystemExit("working tree is dirty: commit first, or pass --allow-dirty")
+    results_path = Path(args.results) if args.results else Path(args.out) / "results.jsonl"
+    done = set()
+    if results_path.exists():
+        done = {Path(json.loads(line)["run_dir"]).name
+                for line in results_path.read_text(encoding="utf-8").splitlines() if line.strip()}
+    todo = [r["name"] for r in grid["runs"] if r["name"] not in done]
+    print(f"resume: {len(done)} runs done, {len(todo)} to go", flush=True)
+    return _execute(grid_file, todo, results_path, args.jobs, checkpoint=not args.no_checkpoint, resume=True)
+
+
+def _execute(grid_file: Path, names: list[str], results_path: Path, jobs: int,
+             checkpoint: bool, resume: bool) -> list[dict]:
     rows = []
-    with ProcessPoolExecutor(max_workers=args.jobs) as pool, open(results_path, "a", encoding="utf-8") as fh:
-        futures = {pool.submit(_one, str(grid_file), r["name"]): r["name"] for r in runs}
+    with ProcessPoolExecutor(max_workers=jobs) as pool, open(results_path, "a", encoding="utf-8") as fh:
+        futures = {pool.submit(_one, str(grid_file), n, checkpoint, resume): n for n in names}
         for fut in as_completed(futures):
             row = fut.result()
             rows.append(row)

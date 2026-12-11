@@ -147,3 +147,31 @@ applied.
 (SD 1.2 pp) against 16.4%. Weeks 38–40 average 7.9% against 7.6%. The age-bin means fall steadily:
 15.5, 13.5, 10.9 and 8.3%. Seed 104's second bin sits about 2 SD high. That is sampling noise,
 not a bias, so nothing is refit.
+
+## Step 5: exposure ladder with learners on (entries 53–54)
+
+Commit `7babd6f`, FULL, calibration seeds 101–103, learners on, 3 runs in parallel on 4 cores.
+
+* **R0** (`runs/r2_step5_R0`, complete): 2.7 min a run, 2.9 ms per step.
+* **R1** (`runs/r2_step5_R1`, **partial**): the cloud machine restarted after 3.0 h and killed the
+  runs at gestational week 33–34. By then they had done 129–132 of 192 segments and 10–11 of 16
+  weekly probes. The runs cannot be resumed. Throughput was about 2.8–3.0 ms per step, so a full
+  R1 run takes about 4.6 h here.
+
+**Learning curve, R1, weeks 25–34** (single-part fraction of the touch map at each weekly probe;
+mean of 3 seeds, null 95th percentile in brackets): 0.30 (0.11), 0.22 (0.18), 0.06 (0.04),
+0.09 (0.09), 0.20 (0.13), 0.23 (0.12), 0.12 (0.06), 0.06 (0.03), 0.06 (0.02), 0.12 (0.06). Seeds
+beating their null at each probe: 3, 1, 1, 0, 1, 2, 1, 2, 3, 2 of 3. The curve does not rise
+steadily with experience over these weeks. R0 (16 probes, weeks 24–40) shows the same: means
+0.00–0.23, with 0–3 seeds beating the null.
+
+**Projected held-out grid** (entry 39: 120 runs; overnight rule ≤ 12 h with a 20% margin) on this
+4-core machine:
+
+| Rung | Grid time |
+|---|---|
+| R0 | about 1.8 h (meets the rule) |
+| R1 | about 150 h |
+| R2 | about 530 h |
+
+Only R0 meets the rule on this machine.

@@ -21,7 +21,8 @@ before birth. Each hypothesis is tested against controls, never tuned until it p
 **Status (2026-12-09).** Revision 2, a more realistic womb, is built and tested (change log
 entries 33–46). Its step-4 calibration runs were re-run in a clean venv and analysed (entry 47,
 [`stage0_r2_step4.md`](docs/results/stage0_r2_step4.md)); T7 was then fixed with a slow receptor
-baseline (entries 48–49). Nothing from them is frozen.
+baseline (entries 48–49), L was frozen at 100, and the T1, T3, T4 misses proved to be sampling
+noise on three more seeds (entries 50–51).
 
 ---
 

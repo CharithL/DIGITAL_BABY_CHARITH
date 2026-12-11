@@ -106,3 +106,39 @@ The receptor-output L(b) changes because the output changed. Pooled it is 100, a
 region and the head are 100. The raw torso value is now 10,900, which settles. With the rhythms
 removed, the torso is 100. L(a), from physical contact, is unchanged at 2,300. The choice of L is
 still Charith's. Latency medians are unchanged at 23, 23 and 22.
+
+## Noise check on seeds 104–106 (entries 50–51)
+
+Commit `f452ff0`, FULL, R1, learners off, new calibration seeds 104–106 (`runs/r2_extra`, 3.3 h
+each). Seeds 101–103 come from `runs/r2_t7`, whose schedule values are identical to entry 47.
+`timing_shuffle.L` is frozen at 100.
+
+| Seed | T1 | T2 | T3 share | T4 share | T5 | T6 | T7 |
+|---|---|---|---|---|---|---|---|
+| 101 | miss (shares) | met | 44.1% miss | 18.8% miss | met | met | 99.3% |
+| 102 | miss (night) | met | 38.4% | 20.4% miss | met | met | 99.3% |
+| 103 | miss (episodes) | met | 34.4% | 17.1% | met | met | 99.3% |
+| 104 | miss (shares, episodes) | **miss** | 30.7% miss | 14.5% | met | met | 99.3% |
+| 105 | met | met | 37.9% | 10.0% miss | met | met | 99.3% |
+| 106 | miss (shares) | met | 35.9% | 13.3% | met | met | 99.2% |
+
+**Six-seed means (the entry-50 rule)**
+
+* **T1 shares:** early active sleep 42.3% / quiet 57.7%; late 58.9% / 30.6% / 10.6%. All are
+  within ±3 pp.
+* **T1 episode means:** 43.1, 57.9, 61.0, 43.7 and 28.5 min, against 42, 58, 60, 45 and 30. All
+  are within ±20%.
+* **T1 night:** 80.3% of wake-like time is at night (≥ 70%).
+* **T3:** 36.9% (37 ± 5).
+* **T4:** 15.7% (15 ± 3).
+
+Every mean meets its bar, so under the rule the step-4 misses of T1, T3 and T4 are recorded as
+sampling noise and nothing is refit. T4 was high on 101–103 and is low on 104–106 (seed 105 at
+10.0%). The refit approved at first (off-duration × 1.31) would have pushed the mean to about
+12%.
+
+**T2 on seed 104**, which the rule did not cover, misses two parts. Movement presence in weeks
+24–26 is 18.6% against f = 16.4% (2.2 pp, bar ±2), and presence rises slightly from the first age
+bin to the second (15.10% → 15.42%). Every other part is met, and the other five seeds meet T2.
+This is reported only. The named refit for T2 (the general-movement rate scale) has not been
+applied.

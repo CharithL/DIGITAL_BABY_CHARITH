@@ -134,6 +134,26 @@ class RunLog:
         self.event(step, "checkpoint", file=path.name)
         return path
 
+    # whole-run checkpoints (exposure ladder; resume after a crash) ------------------------
+    def __getstate__(self) -> dict[str, Any]:
+        """Pickled with the run state: the open events file is replaced by its length, so a
+        resumed run truncates it back to the checkpoint and appends exactly what an uninterrupted
+        run would have written."""
+        self._events.flush()
+        state = dict(self.__dict__)
+        state["_events"] = None
+        state["_events_bytes"] = self._events.tell()
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        nbytes = state.pop("_events_bytes")
+        self.__dict__.update(state)
+        fh = open(self.dir / "events.jsonl", "r+", encoding="utf-8", newline="\n")
+        fh.seek(nbytes)
+        fh.truncate()
+        self._events = fh
+        self._t_start = self._t_chunk = time.perf_counter()   # wall timing restarts on resume
+
     @property
     def wall_per_1000(self) -> list[float]:
         return list(self._wall)

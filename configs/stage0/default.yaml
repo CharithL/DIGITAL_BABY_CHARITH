@@ -316,6 +316,6 @@ params:
     lookback: 10              # P_{T-d}(d) - P_{T-d-10}(d)
     command_window: 10        # an arm command in the previous 10 steps makes a hand-face contact self-made
     control_window: 20        # control: an arm movement onset with no hand-face contact within 20 steps
-    latency: 0                # PLACEHOLDER until step 4: L, median movement-to-contact latency (FULL, calibration)
+    latency: 23               # entry 53: frozen at step 4, median movement-to-contact latency (FULL, calibration)
     max_latency: 50           # a contact further than this from the last arm-movement onset gives no latency
     age_bins: [24, 28, 32, 36, 40]

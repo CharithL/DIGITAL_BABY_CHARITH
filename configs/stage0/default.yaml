@@ -44,6 +44,8 @@ receptor_adaptation: true
 receptor_slow_adaptation: true    # entry 48: the sustained term adapts to a slow baseline
 waves_only: false
 touch_timing_shuffle: false
+head_wall: false                  # entry 58: back of the head on the womb wall
+firm_face_touch: false            # entry 58: firmer hand-on-face contact
 
 params:
   log:
@@ -135,6 +137,7 @@ params:
     self_k: 5.0               # skin-on-skin penalty stiffness
     self_c: 0.2
     self_full_depth: 0.4
+    face_full_depth: 0.1      # firm_face_touch (entry 58): forearm-face overlap giving pressure 1 on the head rim
     threshold: 0.05           # receptor threshold: weaker pressure reads as no touch
   proprio:
     enabled: true             # false: proprioceptive channels carry only noise (S5 control)

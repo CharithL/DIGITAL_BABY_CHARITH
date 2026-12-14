@@ -109,6 +109,7 @@ class Skin:
         self.cheek = np.array(cheek)
         self.head_radius = float(head_radius)
         self.full_depth_self = float(P["self_full_depth"])
+        self.full_depth_face = self.full_depth_self    # head rim (firm_face_touch sets its own, entry 58)
         self.allowed = allowed_pairs()
         # receptor i may be touched by segment j
         self.touchable = self.allowed[self.seg]
@@ -174,5 +175,5 @@ class Skin:
         direction = (q[hit] - centre) / np.maximum(d[hit], 1e-9)[:, None]
         contact = centre + self.head_radius * direction                  # rim point facing each limb
         spread = np.exp(-np.sum((rim[:, None, :] - contact[None]) ** 2, axis=-1) / (2 * self.rho[self.is_head][:, None] ** 2))
-        level = _clip(overlap[hit] / self.full_depth_self, 0.0, 1.0)
+        level = _clip(overlap[hit] / self.full_depth_face, 0.0, 1.0)
         return (spread * level[None, :]).max(axis=1)

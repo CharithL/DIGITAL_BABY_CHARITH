@@ -43,10 +43,13 @@ class World:
         self.body = Body(P["body"])
         self.env = make_environment(cfg.environment, P, cfg.contact_model)
         self.skin = Skin(P["skin"], self.body.head_r, self.body.midline_x, self.body.limb_radius)
+        if cfg.firm_face_touch:                  # entry 58: a hand on the face indents it to face_full_depth
+            self.skin.full_depth_face = float(P["skin"]["face_full_depth"])
         self.total_steps = int(cfg.total_steps)
         self.continuous = cfg.contact_model == "continuous"
         self.spread = None
         self.back_mode = None
+        self.head_wall = False
         self.drift = np.zeros(6)          # wall offset x, y, wall angle, back depth, roll, pitch
         self.drift_ou = np.zeros(6)       # the Ornstein-Uhlenbeck stage before the low-pass
         if self.continuous:
@@ -64,6 +67,14 @@ class World:
             self.torso = self.skin.kind == 2
             xy = self.skin.fixed[self.torso]
             self.torso_rel = xy - xy.mean(axis=0)
+            # entry 58: the back of the head (the rim receptors that are not the cheeks) lies on the
+            # out-of-plane womb wall with the back's indentation, under its own drift
+            self.head_wall = bool(cfg.head_wall) and self.back_mode == "wall"
+            self.occiput = self.skin.is_head & ~self.skin.cheek
+            self.occiput_rel = self.skin.head_radius * self.skin._head_unit[~self.skin.cheek[self.skin.is_head]]
+            self._rng_head = seeds.child("head_wall") if self.head_wall else None
+            self.head_ou = np.zeros(3)
+            self.head_drift = np.zeros(3)
             # wall indentation is detected at dense points along each limb segment (an elbow can
             # rest on the wall between two receptors) and spreads to the receptors of that segment
             fr = np.linspace(0.0, 1.0, int(Pc["wall_points"]))
@@ -221,6 +232,9 @@ class World:
         if self.continuous:                                # OU drift: a stationary draw
             self.drift_ou = self.drift_sd * self._rng_drift.normal(size=6)
             self.drift = self.drift_ou.copy()
+            if self.head_wall:
+                self.head_ou = self.drift_sd[3:] * self._rng_head.normal(size=3)
+                self.head_drift = self.head_ou.copy()
         if self.breathing is not None and self.dev_age >= self.breathing["start_age"]:
             self.breath_on, self.breath_left = self._stationary_episode(self._rng_breathing, self.breathing["on"], self.breathing["off"])
         else:
@@ -369,6 +383,8 @@ class World:
             out[0] = env.pressure(depth)
         if self.back_mode is not None:
             out[0, self.torso] = np.maximum(out[0, self.torso], self._back_pressure())
+        if self.head_wall:
+            out[0, self.occiput] = np.maximum(out[0, self.occiput], self._head_pressure())
         if self.self_contact:
             out[1] = self.skin.self_pressure(pos, A, B, b.seg_radius)
         for iv in self.interventions:
@@ -413,9 +429,23 @@ class World:
             d = d + self.breath_signal
         return self.env.pressure(d)
 
+    def _head_pressure(self) -> np.ndarray:
+        """Out-of-plane wall on the back of the head (entry 58): the back's indentation schedule and
+        drift statistics, its own drift path, no breathing."""
+        lo, hi = self.back_depth
+        dz, roll, pitch = self.head_drift
+        tight = tightness(24.0 + 16.0 * self.dev_age, self.space) if self.space is not None else self._progress()
+        d = lo + (hi - lo) * tight + dz + roll * self.occiput_rel[:, 0] + pitch * self.occiput_rel[:, 1]
+        return self.env.pressure(d)
+
     def _advance_drift(self) -> None:
         if not self.continuous:
             return
+        if self.head_wall:
+            phi = self.drift_phi
+            sd = self.drift_sd[3:]
+            self.head_ou = phi * self.head_ou + sd * np.sqrt(1.0 - phi * phi) * self._rng_head.normal(size=3)
+            self.head_drift = self.head_drift + self.drift_smooth * (self.head_ou - self.head_drift)
         phi = self.drift_phi
         self.drift_ou = phi * self.drift_ou + self.drift_sd * np.sqrt(1.0 - phi * phi) * self._rng_drift.normal(size=6)
         self.drift = self.drift + self.drift_smooth * (self.drift_ou - self.drift)
@@ -635,7 +665,9 @@ class World:
                          "ring": self._touch_ring.copy() if self.delays is not None else np.zeros(0),
                          "ring_pos": self._ring_pos if self.delays is not None else 0,
                          "ring_pushes": self._ring_pushes if self.delays is not None else 0,
-                         "rng_breathing": rng_state(self._rng_breathing), "rng_walk": rng_state(self._rng_walk)}}
+                         "rng_breathing": rng_state(self._rng_breathing), "rng_walk": rng_state(self._rng_walk),
+                         **({"head": [self.head_ou.copy(), self.head_drift.copy()],
+                             "rng_head": rng_state(self._rng_head)} if self.head_wall else {})}}
 
     def load_state_dict(self, s: Mapping[str, Any]) -> None:
         self.t = int(s["t"])
@@ -672,6 +704,9 @@ class World:
                 self._ring_pushes = int(r2.get("ring_pushes", 0))
             set_rng_state(self._rng_breathing, r2["rng_breathing"])
             set_rng_state(self._rng_walk, r2["rng_walk"])
+            if self.head_wall:
+                self.head_ou, self.head_drift = (np.array(v, float) for v in r2["head"])
+                set_rng_state(self._rng_head, r2["rng_head"])
         if self.maternal is not None:
             self.env.set_frame(self._frame_offset(), self.drift[2])
         else:

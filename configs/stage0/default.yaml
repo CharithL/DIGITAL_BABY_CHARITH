@@ -46,6 +46,7 @@ waves_only: false
 touch_timing_shuffle: false
 head_wall: false                  # entry 58: back of the head on the womb wall
 firm_face_touch: false            # entry 58: firmer hand-on-face contact
+onset_learning: false             # entry 58: the touch map learns only from touch onsets
 
 params:
   log:

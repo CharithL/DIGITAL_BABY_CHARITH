@@ -77,6 +77,8 @@ class Stage0Agent:
                 self.body_map = BodyMap(cfg, seeds.child("body_map"))
             self.body_sheet = SheetLearner(self.body_map, self.maturation, "touch", lateral, kappa)
         self.touch_gate = float(cfg.p("body_map.touch_gate"))
+        self.onset_learning = bool(cfg.onset_learning)
+        self._touch_on = np.zeros(N_TOUCH, bool)       # onset_learning: channels past the gate last step
         self.touch_dims = np.arange(N_SENSE) < N_TOUCH
         n_units = self.body_map.n if self.body_map is not None else 0
         self.touch_wins = np.zeros(n_units, np.int64)      # winners on gated (touch) learning steps
@@ -212,6 +214,14 @@ class Stage0Agent:
             touch_in = self.touch_pathway_input(obs.touch)
             gate = self.touch_active(touch_in)
             zt = np.clip(self.touch_norm.transform(touch_in), -self.sense.clip, self.sense.clip)
+            if self.onset_learning:            # entry 58: learn only where a touch has just begun
+                on = np.abs(np.asarray(touch_in, float) - self.touch_norm.mean) > self.touch_gate
+                onset = on & ~self._touch_on
+                if not self._frozen:
+                    self._touch_on = on
+                gate = bool(onset.any())
+                if gate:
+                    zt = np.where(onset, zt, 0.0)
             z_map = np.concatenate([zt, z[N_TOUCH:]])
             if not self._frozen:
                 self.sense.update(obs.touch, obs.proprio)

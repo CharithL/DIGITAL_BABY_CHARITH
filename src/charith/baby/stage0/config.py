@@ -105,6 +105,7 @@ class Stage0Config:
     touch_timing_shuffle: bool = False  # each receptor reaches the agent with its own fixed delay (entry 39)
     head_wall: bool = False            # world: the back of the head lies on the womb wall, as the back does (entry 58)
     firm_face_touch: bool = False      # world: a hand on the face indents it to face_full_depth (entry 58)
+    onset_learning: bool = False       # touch map learns only from touch onsets, on the onset channels (entry 58)
     params: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -173,7 +174,7 @@ REVISION_2_FLAGS: dict[str, Any] = {"schedule": "realistic", "exposure": "R0", "
                                     "receptor_slow_adaptation": True}
 # The revision-1 values of those flags: a config with these overrides behaves as revision 1 did.
 LEGACY_FLAGS: dict[str, Any] = {name: getattr(Stage0Config, name) for name in REVISION_2_FLAGS}
-NEW_FLAG_NAMES: tuple[str, ...] = (*REVISION_2_FLAGS, "waves_only", "touch_timing_shuffle", "head_wall", "firm_face_touch")
+NEW_FLAG_NAMES: tuple[str, ...] = (*REVISION_2_FLAGS, "waves_only", "touch_timing_shuffle", "head_wall", "firm_face_touch", "onset_learning")
 
 
 def _deep_merge(base: dict[str, Any], over: Mapping[str, Any], path: str = "") -> dict[str, Any]:

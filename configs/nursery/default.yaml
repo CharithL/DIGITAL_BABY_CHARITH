@@ -1,0 +1,64 @@
+# Nursery (milestone 1): the single source of defaults. Overrides may only change keys that exist.
+steps: 200                 # turns in one session; one turn is about one second of interaction
+
+# Every component has an on/off flag (project rule 5). Each flag has an ablation test in
+# tests/baby/nursery/test_ablations.py.
+flags:
+  caregiver: true              # false = CHARITH alone in the nursery (no speech, no caregiver actions)
+  caregiver_sees_gaze: true    # false = caregiver is not told where CHARITH looks (no follow-in labelling)
+  caregiver_actions: true      # false = caregiver only talks (no show, give, point, put, hide)
+  infant_actions: true         # false = CHARITH only looks (no reach, drop, push, shake)
+  babble: true                 # false = CHARITH never vocalises
+  attention_motion: true       # core bias: moving things grab attention
+  attention_novelty: true      # core bias: new things grab attention, then habituate
+  attention_cue: true          # core bias: what the caregiver shows or points at grabs attention
+  attention_speech: true       # core bias: speech onset draws attention to the caregiver's face
+  hear_word_boundaries: false  # false = CHARITH hears letters with no spaces, as speech has no gaps
+
+world:
+  width: 7
+  height: 5
+  infant_seat: [3, 4]          # CHARITH sits here; it can reach cells within reach_radius
+  reach_radius: 1.5
+  # name, shape, colour, size, movable, container, start cell. Names are for the caregiver and the
+  # log only: CHARITH sees shape, colour and size codes, permuted per seed.
+  objects:
+    - {name: ball,   shape: sphere,   colour: red,    size: 1, movable: true,  container: false, at: [1, 1]}
+    - {name: cup,    shape: cylinder, colour: blue,   size: 1, movable: true,  container: true,  at: [5, 1]}
+    - {name: duck,   shape: duck,     colour: yellow, size: 1, movable: true,  container: false, at: [2, 3]}
+    - {name: block,  shape: cube,     colour: green,  size: 1, movable: true,  container: false, at: [4, 3]}
+    - {name: block,  shape: cube,     colour: green,  size: 1, movable: true,  container: false, at: [5, 3]}
+    - {name: box,    shape: box,      colour: brown,  size: 3, movable: false, container: true,  at: [0, 4]}
+
+infant:
+  attention:
+    w_motion: 2.0
+    w_novelty: 1.5
+    w_cue: 3.0
+    w_speech: 1.0
+    w_held: 1.0
+    inertia: 1.0               # bonus for staying on the current target
+    habituation: 0.15          # novelty lost per turn of looking
+    recovery: 0.01             # novelty regained per turn away
+    temperature: 0.6
+  p_act: 0.35                  # chance per turn of a hand action when infant_actions is on
+  p_babble: 0.2
+  syllables: [ba, da, ma, ga, a, oo, uh]
+
+caregiver:
+  backend: scripted            # scripted | ollama | replay
+  support: 1.0                 # 0..1, how much the caregiver scaffolds (follow-in labelling); fade it later
+  p_speak: 0.7                 # scripted: chance of speaking in a turn
+  p_act: 0.15                  # scripted: chance of an action in a turn
+  p_follow: 0.85               # scripted: chance of following CHARITH's gaze when it can see it
+  history_turns: 4             # turns of recent history shown to the LLM
+  max_words: 8
+  ollama:
+    host: http://localhost:11434
+    model: qwen3:14b           # free iteration; pass --model for the stronger acceptance model
+    temperature: 0.7
+    num_predict: 120
+    think: false               # qwen3-style models: skip the hidden reasoning; null = do not send the field
+    timeout_s: 60
+    retries: 1
+  replay_log: null             # path to a steps.jsonl whose caregiver turns are replayed verbatim

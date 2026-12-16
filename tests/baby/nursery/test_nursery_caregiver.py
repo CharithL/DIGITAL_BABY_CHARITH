@@ -1,0 +1,92 @@
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from charith.baby.nursery.caregiver import RESPONSE_SCHEMA, parse_reply
+from charith.baby.nursery.config import load_config
+from charith.baby.nursery.session import run_session
+
+
+class FakeOllama:
+    """A stand-in for Ollama's /api/chat that records requests and returns canned replies."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.requests = []
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.requests.append((self.path, body))
+                content = outer.replies[(len(outer.requests) - 1) % len(outer.replies)]
+                data = json.dumps({"model": body["model"], "message": {"role": "assistant", "content": content},
+                                   "eval_count": 9}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+
+        self.server = HTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+
+
+@pytest.fixture
+def ollama():
+    good = json.dumps({"attending_to": "duck", "utterance": "Look, the duck!",
+                       "action": {"type": "point", "object": "duck"}})
+    fake = FakeOllama([good, "not json at all", json.dumps({"attending_to": "dragon", "utterance": "hi",
+                                                            "action": {"type": "none"}})])
+    yield fake
+    fake.close()
+
+
+def test_parse_reply_validates():
+    ids = {"duck", "ball"}
+    assert parse_reply('{"attending_to":"duck","utterance":" duck! ","action":{"type":"none"}}', ids) \
+        == ("duck", "duck!", None, None)
+    att, utt, act, err = parse_reply('{"attending_to":"zebra","utterance":null,"action":{"type":"give","object":"ball"}}', ids)
+    assert att is None and err and act == {"type": "give", "object": "ball"}
+    assert parse_reply("{oops", ids)[3].startswith("bad JSON")
+
+
+def test_ollama_session_request_and_log(ollama, tmp_path):
+    cfg = load_config(overrides={"steps": 6, "caregiver": {"backend": "ollama", "ollama": {
+        "host": ollama.url, "model": "fake:1b", "retries": 0}}})
+    s = run_session(cfg, seed=4, out_dir=tmp_path)
+    path, body = ollama.requests[0]
+    assert path == "/api/chat"
+    assert body["model"] == "fake:1b" and body["stream"] is False and body["think"] is False
+    assert body["format"] == RESPONSE_SCHEMA
+    assert body["options"]["seed"] == 4 + 1
+    assert "Scene" in body["messages"][1]["content"] and "duck" in body["messages"][1]["content"]
+    recs = [json.loads(l) for l in open(tmp_path / "steps.jsonl")]
+    assert recs[0]["caregiver"]["utterance"] == "Look, the duck!"
+    assert recs[0]["caregiver"]["raw"] and recs[0]["caregiver"]["meta"]["eval_count"] == 9
+    assert recs[1]["caregiver"]["error"].startswith("bad JSON") and recs[1]["caregiver"]["utterance"] is None
+    assert recs[2]["caregiver"]["attending_to"] is None and "dragon" in recs[2]["caregiver"]["error"]
+    assert recs[1]["infant"]["heard"] == "looktheduck"     # last turn's speech, no word gaps
+    assert s["caregiver_errors"] == 4 and s["caregiver_model"] == "fake:1b"
+
+
+def test_ollama_unreachable_is_logged_not_fatal(tmp_path):
+    cfg = load_config(overrides={"steps": 2, "caregiver": {"backend": "ollama", "ollama": {
+        "host": "http://127.0.0.1:9", "retries": 0, "timeout_s": 2}}})
+    s = run_session(cfg, seed=1, out_dir=tmp_path)
+    assert s["caregiver_errors"] == 2 and s["caregiver_utterances"] == 0
+
+
+def test_caregiver_actions_flag_reaches_prompt(ollama):
+    from charith.baby.nursery.caregiver import OllamaCaregiver
+    import numpy as np
+    cfg = load_config(overrides={"flags": {"caregiver_actions": False}})
+    assert "only talk" in OllamaCaregiver(cfg, np.random.default_rng(0)).system

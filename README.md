@@ -24,6 +24,10 @@ entries 33–46). Its step-4 calibration runs were re-run in a clean venv and an
 baseline (entries 48–49), L was frozen at 100, and the T1, T3, T4 misses proved to be sampling
 noise on three more seeds (entries 50–51).
 
+**Milestone 1, the nursery (2026-12-16).** A small world, a caregiver loop (local Ollama LLM,
+scripted or replayed) and full logs of what CHARITH and the caregiver attend to and say. See
+[`docs/nursery.md`](docs/nursery.md).
+
 ---
 
 ## How the code fits together

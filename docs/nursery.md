@@ -1,0 +1,85 @@
+# Milestone 1: the nursery
+
+A small room, CHARITH in a seat, a caregiver beside it, and a log of everything each one attends
+to, does and says. Nothing in the nursery learns yet. It is the closed interaction loop that
+Stage A (statistics of caregiver speech) and Stage B (first grounded words through the attention
+gate) will plug into.
+
+Code: `src/charith/baby/nursery/`. Defaults: `configs/nursery/default.yaml`.
+
+## The parts
+
+| Part | File | What it does |
+|---|---|---|
+| World | `world.py` | A 7×5 grid with a ball, a cup, a duck, two blocks and a box. Toys can be grasped, dropped, pushed, shaken, shown, given, pointed at, put in and put on. Every change is an event with an effect atom (MOVE, GRASP, RELEASE, CONTAIN, SUPPORT, APPEAR, DISAPPEAR, SHAKE, POINT). Things inside the box or the cup are hidden. |
+| CHARITH | `infant.py` | Built-in side only: core attention biases (motion, novelty with habituation, caregiver cues, speech draws gaze to the face), simple hand actions and babble. Perceives objects as tracking slots with shape, colour and size codes, permuted per seed. Never sees a name. |
+| Caregiver | `caregiver.py` | Three backends behind one interface: `ollama` (local LLM, structured JSON reply), `scripted` (rule-based follow-in labelling, no model needed, deterministic) and `replay` (plays back an earlier session's caregiver turns, blind to CHARITH: the recorded-speech control). |
+| Loop and log | `session.py` | One turn: CHARITH perceives, hears last turn's speech, attends, acts, babbles; the world applies it; the caregiver sees the scene, CHARITH's visible behaviour and gaze, and replies; the world applies the caregiver's action. |
+| Measures | `report.py` | Joint attention, follow-in labelling, contingency, Stage-B gate candidates, gaze statistics, effect atoms, LLM errors and latency, and a readable transcript. |
+
+## The parent, never the brain
+
+* The caregiver's reply reaches CHARITH only as **sound** (its utterance, lower-cased, as a letter
+  stream with no spaces, since speech has no gaps between words; `hear_word_boundaries` turns
+  spaces back on) and as **changes in the world** (a shown toy moves and is cued).
+* The caregiver's `attending_to` field, its raw JSON and the object names are logged but never
+  passed to CHARITH. A test checks that nothing CHARITH receives contains a string other than the
+  sound stream.
+* Language learners attach through `Learner.observe(t, percept, heard, own)`. None is attached yet,
+  and no pretrained embedding is anywhere in the code.
+
+## Flags (each with an ablation test in `tests/baby/nursery/test_nursery_ablations.py`)
+
+`caregiver`, `caregiver_sees_gaze`, `caregiver_actions`, `infant_actions`, `babble`,
+`attention_motion`, `attention_novelty`, `attention_cue`, `attention_speech`,
+`hear_word_boundaries`. `caregiver.support` (0 to 1) is the scaffolding dial to fade later.
+
+Scripted caregiver, 300 turns, mean of seeds 1 to 3:
+
+| Condition | Joint attention | Contingent turns | Utterances naming the gazed thing | Gate candidates |
+|---|---|---|---|---|
+| Full | 0.92 | 0.79 | 0.76 | 91 |
+| Caregiver can't see gaze | 0.44 | 0.23 | 0.47 | 29 |
+| Support 0.2 | 0.39 | 0.40 | 0.46 | 55 |
+| Replay of a live session | low | 0 | – | 0 |
+| No caregiver | 0 | 0 | – | 0 |
+
+A **gate candidate** is a turn meeting Stage B's three conditions (the thing dominates CHARITH's
+attention at p ≥ 0.5, the caregiver attends to it too, the caregiver's focus follows what CHARITH
+just looked at or did) where the caregiver also names it. It is measured, not acted on.
+
+## Running it
+
+```bash
+python scripts/nursery_run.py --steps 200 --seed 1                         # scripted, no model needed
+python scripts/nursery_run.py --caregiver ollama --model qwen3:14b --steps 100   # local Ollama (free)
+python scripts/nursery_run.py --replay runs/nursery/<live run>/steps.jsonl  # recorded-speech control
+python scripts/nursery_run.py --set '{"flags": {"caregiver_sees_gaze": false}}'
+python scripts/nursery_report.py runs/nursery/<run> --transcript 40
+```
+
+The Ollama backend posts to `http://localhost:11434/api/chat` with `stream: false`, a JSON schema
+in `format`, `think: false` (set `caregiver.ollama.think: null` for models that reject the field)
+and a per-turn seed. Each turn is one call; a reply that fails validation is logged with its error
+and the caregiver stays silent that turn. Use a stronger installed model with `--model` for
+acceptance runs.
+
+Each run folder holds `header.json` (config, digest, seed, commit, the slot and code maps needed
+to decode the log), `steps.jsonl` (one record per turn) and `summary.json`.
+
+Sample (scripted, seed 1; J joint, L labels the gazed thing, R responds to an act, G gate candidate):
+
+```
+   5 [JLRG] CHARITH looks at block2 (1.00), reach block2 | caregiver attends block2, says "the block! you have the block", point block2
+   6 [JLG ] CHARITH looks at block2 (1.00) | caregiver attends block2, says "block!"
+   8 [JR  ] CHARITH looks at ball (0.07), drop ball | caregiver attends ball, says "uh oh, down goes the block"
+```
+
+## Not done yet
+
+* No run with a real Ollama model yet: the cloud container has no Ollama, so the backend is
+  tested against a fake `/api/chat` server. The first live run belongs on Charith's machine.
+* Nothing learns. Stage A attaches a sequence learner to the sound stream; Stage B adds the
+  lexicon and uses the gate.
+* One world only. Project lesson from Path 3: a second nursery layout is needed before any
+  transfer claim.

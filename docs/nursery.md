@@ -115,9 +115,31 @@ any reply; vocabulary 38, 40 distinct utterances, top repeat "you have the duck"
 Joint attention 0.97, contingent 0.83, gate candidates 79 → 29 (scripted parent: 39): the long
 pointing-held stretches were inflating the count.
 
+## Confirmation runs: milestone 1 closed (2026-12-16, main 3ee57ab)
+
+qwen3:14b with the limiter, seeds 1 to 5, 100 turns each. Mean ± sd; columns are qwen3:14b,
+scripted parent, and replay of each qwen3 run to seed N+100:
+
+| Measure | qwen3:14b | Scripted | Replay |
+|---|---|---|---|
+| Joint attention | 0.96 ± 0.02 | 0.92 ± 0.02 | 0.27 ± 0.04 |
+| Contingent turns | 0.80 ± 0.06 | 0.82 ± 0.04 | 0 |
+| Names the gazed thing | 0.76 ± 0.06 | 0.76 ± 0.07 | 0.25 ± 0.04 |
+| Responds to CHARITH's act | 0.38 ± 0.14 | 0.70 ± 0.09 | 0.09 ± 0.06 |
+| Gate candidates | 28.2 ± 8.2 | 26.8 ± 9.1 | 0 |
+| Infant actions | 16.2 ± 8.7 | 25.0 ± 8.0 | 9.8 ± 5.0 |
+| Caregiver vocabulary | 40.2 ± 4.3 | 41.4 ± 2.1 | (same speech) |
+| Latency per turn | 3.1 ± 0.3 s | – | – |
+
+Speech errors: 0 in all five runs (no junk, ids, overlong or non-ASCII replies). Action errors: 3,
+all `put_in` with the container named as the object and no target. The live-versus-replay contrast
+holds in every seed. The clearest gap is responsiveness: qwen3 follows gaze as well as the scripted
+parent but comments on what CHARITH just did half as often. Speech still centres on "look, the X!",
+"look at the X", "you have the X" (top phrase 8 to 19 times a run).
+
 ## Not done yet
 
-* Only seed 1 has live runs; more seeds before reading anything into the rates.
+* qwen3's lower responsiveness and its `put_in` slips are left for a later prompt change.
 * "look, the X!" is still the main template. Stage A will show whether the input is varied enough.
 * Nothing learns. Stage A attaches a sequence learner to the sound stream; Stage B adds the
   lexicon and uses the gate.

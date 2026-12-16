@@ -113,6 +113,25 @@ Written and committed before any run of the change below.
 * **Also reported, not used to decide:** token F1, the ablations on the held-out speech,
   function-word P@10, and whether `known_words` fires.
 
+## Verdict on the declared test: rejected, old default stays
+
+* **Held-out speech** (fresh qwen3:14b seeds 6 to 10, 500 utterances, run at cac5d30 with a clean
+  tree): boundary F1 went from 0.447 to 0.576 and token F1 from 0.198 to 0.345. **Primary test
+  passed** (+0.129, where +0.03 was needed). The gain came from recall (0.44 to 0.77), while
+  precision stayed flat (0.45 to 0.46), so words were over-split: "cu p", "hel lo cha ri th".
+* **Scripted corpus:** F1 went from 0.667 to 0.618. **Non-regression check failed** (a drop of
+  0.049, where 0.03 was allowed).
+* **Under the declared rules the change is rejected**, and `require_agreement` stays `true`.
+
+Observed on the held-out speech but not declared, so these are leads, not findings:
+
+* Dropping the backward cue altogether gave F1 0.605, better than either setting tested. On both
+  LLM corpora the backward cue hurt, and on the scripted corpus it helped.
+* With agreement off, `utterance_edges` on gave 0.631.
+* `known_words` was again a no-op, and function-word P@10 was 0.2.
+* "look" was still split as "lo ok" everywhere.
+* The held-out speech was harder than seeds 1 to 5: 0.447 against 0.538 with the same settings.
+
 ## Running it
 
 ```bash

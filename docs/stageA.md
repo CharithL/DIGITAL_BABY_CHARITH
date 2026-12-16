@@ -67,6 +67,34 @@ Sample output: `lookthe duck`, `lookthe blo ck`, `ball`, `shake shake shake the 
 * The default threshold (0, local peak) was not tuned on the gold data. Raising it to 3 gives
   F1 0.66 with edges on; that sensitivity check is the only one that was run.
 
+## qwen3:14b caregiver speech (5 live seeds, 500 utterances)
+
+The run was on Charith's PC, at PR 4 head 8e8ad8f.
+
+| Condition | Boundary P | Boundary R | Boundary F1 | Token F1 | Function words P@10 |
+|---|---|---|---|---|---|
+| Full (defaults) | 0.48 | 0.61 | **0.54** | 0.29 | 0.3 |
+| `cue_forward` off | 0.32 | 0.59 | 0.42 | 0.13 | 0.2 |
+| `cue_backward` off | 0.53 | 0.86 | **0.65** | 0.37 | 0.3 |
+| `known_words` off | 0.48 | 0.61 | 0.54 | 0.29 | 0.3 |
+| `utterance_edges` on | 0.49 | 0.59 | 0.54 | 0.29 | 0.3 |
+| `fw_context_diversity` off | | | 0.54 | 0.29 | 0.4 |
+| Random cuts at the true rate | 0.20 | 0.20 | 0.20 | 0.07 | – |
+
+Learning curve, boundary F1 by block of 100 utterances: 0.46, 0.44, 0.58, 0.58, 0.60.
+
+Samples: `you have the duck`, `lo ok at the duck`, `wha t's that`, `hello chari th`, `you saidbaba`.
+
+**The two corpora disagree about which parts earn their place:**
+
+* **`cue_forward`** earns its place on both corpora.
+* **`cue_backward`** helps on the scripted corpus (it adds 0.12 F1) but **hurts** on qwen3 speech. Without it, F1 rises from 0.54 to 0.65 and recall from 0.61 to 0.86. The agreement rule (cut only where both cues rise) is the likely cause: it suppresses true cuts when the backward cue is weak.
+* **`known_words`** has **no effect** on qwen3 speech. qwen3 seldom says a word on its own, so nothing counts as known.
+* **`fw_context_diversity`** doesn't help on either corpus. Both function-word lists are dominated by letter fragments ("lo", "ok", "th", "ck"), because the most frequent word, "look", is split as "lo ok".
+* "the" is glued onto nouns ("thecup", "theball"), because "look, the X!" makes the pair look like one unit.
+
+No component was changed to fit these numbers, and both corpora are small and templated. Settling the cue design needs a decision made before the next run, and a held-out corpus.
+
 ## Running it
 
 ```bash

@@ -75,10 +75,50 @@ Sample (scripted, seed 1; J joint, L labels the gazed thing, R responds to an ac
    8 [JR  ] CHARITH looks at ball (0.07), drop ball | caregiver attends ball, says "uh oh, down goes the block"
 ```
 
+## First live run (2026-12-16, Charith's PC)
+
+qwen2.5:7b (qwen3:14b was not installed), 100 turns, seed 1, commit 52a97d4. The loop worked:
+about 0.6 s a turn after a 55 s model load. Contingent 0.95 and 82 gate candidates live; replaying
+the same speech to seed 2 gave contingent 0 and 0 gate candidates, as designed. Problems found
+and fixed in the next change:
+
+* An utterance of JSON debris with a Chinese meta-comment passed the parser and reached CHARITH
+  as speech; four replies looped past `num_predict` and broke the JSON; `max_words` was not
+  enforced. Now `check_utterance` drops any utterance with symbols, other scripts, ids like
+  `block2` or more than `max_words` words (logged as an error), and `num_predict` is 80.
+* The model locked into "X X." templates ("Block block." 43 times; 14-word vocabulary, almost no
+  function words, against 43 for the scripted parent). The prompt now asks it to vary its words
+  and use little sentences with small words.
+* It asked for an action on 96 of 100 turns, mostly showing or giving a toy already in the baby's
+  hands (21 of 25 action errors). The prompt now says to act about one turn in five and never to
+  show or give a held toy.
+
+## Second live run (2026-12-16, PR 3 head 8a65fde)
+
+qwen3:14b (pulled for acceptance) and qwen2.5:7b again, 100 turns, seed 1. The speech guard
+worked: in each run one reply said "look, block2!" and was dropped; nothing else bad reached
+CHARITH. qwen3:14b talks far better (vocabulary 40 against 18, real function words: the, you, at,
+it; "push it again", "you have the duck") but still loops ("green block" 31 times), at 2.9 s a
+turn. Replay control again gave contingent 0 and 0 gate candidates.
+
+Both models acted on 99 of 100 turns despite the prompt, pinning CHARITH's gaze (switch rate
+0.06, dominance 0.91) and cutting its own actions from 30 to 9. Fix: the Ollama backend now keeps
+an LLM action only with probability `caregiver.llm_action_rate` (0.2) and never repeats the same
+action on the same object within `llm_action_cooldown` (3) turns; dropped actions are logged in
+`meta.suppressed_action`. The scene now tells the model what to call `block1`/`block2`, and replay
+runs are named after their source so they no longer overwrite each other.
+
+Limiter rerun (qwen3:14b, seed 1, commit 242a1a7): applied actions 99 → 13 (85 suppressed: 59
+by rate, 26 by cooldown; the model still asks on 98 turns), CHARITH's own actions 9 → 20, gaze
+switch rate 0.06 → 0.52, dominance 0.91 → 0.42, gaze on the caregiver's face 1% → 14%. No ids in
+any reply; vocabulary 38, 40 distinct utterances, top repeat "you have the duck" 10 times.
+Joint attention 0.97, contingent 0.83, gate candidates 79 → 29 (scripted parent: 39): the long
+pointing-held stretches were inflating the count.
+
 ## Not done yet
 
-* No run with a real Ollama model yet: the cloud container has no Ollama, so the backend is
-  tested against a fake `/api/chat` server. The first live run belongs on Charith's machine.
+* Only seed 1 has live runs; more seeds before reading anything into the rates.
+* "look, the X!" is still the main template. Stage A will show whether the input is varied enough.
 * Nothing learns. Stage A attaches a sequence learner to the sound stream; Stage B adds the
   lexicon and uses the gate.
 * One world only. Project lesson from Path 3: a second nursery layout is needed before any

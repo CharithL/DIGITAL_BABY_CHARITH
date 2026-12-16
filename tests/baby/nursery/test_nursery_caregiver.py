@@ -59,6 +59,26 @@ def test_parse_reply_validates():
     assert parse_reply("{oops", ids)[3].startswith("bad JSON")
 
 
+@pytest.mark.parametrize("utt,why", [
+    ("big box}'}\noriously", "plain speech"),            # JSON debris from the first live run
+    ("look at the 大 box", "plain speech"),
+    ("give me block2", "id"),
+    ("look duck yellow duck here look duck yellow duck more duck", "max_words"),
+    ("```json", "plain speech"),
+])
+def test_parse_reply_rejects_bad_speech(utt, why):
+    att, said, act, err = parse_reply(json.dumps({"attending_to": "duck", "utterance": utt,
+                                                  "action": {"type": "point", "object": "duck"}}), {"duck"})
+    assert said is None and why in err
+    assert att == "duck" and act == {"type": "point", "object": "duck"}   # the rest of the reply is kept
+
+
+def test_parse_reply_keeps_normal_baby_talk():
+    for utt in ("Look, the ball!", "you have the duck", "uh-oh! where did it go?", "that's a cup"):
+        assert parse_reply(json.dumps({"attending_to": "baby", "utterance": utt, "action": {"type": "none"}}),
+                           set())[1] == utt
+
+
 def test_ollama_session_request_and_log(ollama, tmp_path):
     cfg = load_config(overrides={"steps": 6, "caregiver": {"backend": "ollama", "ollama": {
         "host": ollama.url, "model": "fake:1b", "retries": 0}}})
@@ -90,3 +110,19 @@ def test_caregiver_actions_flag_reaches_prompt(ollama):
     import numpy as np
     cfg = load_config(overrides={"flags": {"caregiver_actions": False}})
     assert "only talk" in OllamaCaregiver(cfg, np.random.default_rng(0)).system
+
+
+def test_llm_action_rate_and_cooldown():
+    from charith.baby.nursery.caregiver import OllamaCaregiver
+    import numpy as np
+    cfg = load_config(overrides={"caregiver": {"llm_action_rate": 0.2, "llm_action_cooldown": 3}})
+    cg = OllamaCaregiver(cfg, np.random.default_rng(0))
+    kept = [cg.limit_action(t, {"type": "point", "object": f"o{t % 7}"})[0] for t in range(1, 2001)]
+    rate = sum(k is not None for k in kept) / len(kept)
+    assert 0.15 < rate < 0.25
+    cg = OllamaCaregiver(load_config(overrides={"caregiver": {"llm_action_rate": 1.0}}), np.random.default_rng(0))
+    assert cg.limit_action(1, {"type": "point", "object": "duck"})[0] is not None
+    act, why = cg.limit_action(3, {"type": "point", "object": "duck"})
+    assert act is None and why["reason"] == "cooldown"
+    assert cg.limit_action(5, {"type": "point", "object": "duck"})[0] is not None
+    assert cg.limit_action(6, {"type": "point", "object": "ball"})[0] is not None

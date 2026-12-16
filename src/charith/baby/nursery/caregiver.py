@@ -17,6 +17,7 @@ sound) and its action (as a change in the world) ever reach CHARITH.
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -155,11 +156,17 @@ thing. Repeat its name often.
 - Respond to what the baby just did or said. If it babbles, answer it.
 - Use everyday words for the toys: the names given in the scene. Sometimes say colours, "in", \
 "on", "up", "down", "more", "one", "two".
+- Vary your words. Don't repeat your last sentence, and don't just say a name twice ("ball \
+ball"). Use little sentences with small words, the way parents do: "look, the ball!", "you have \
+the duck", "that's a cup", "where did it go?".
+- Plain English words only: no ids like block2, no symbols, no notes to anyone.
 - You may stay silent for a turn (utterance null).
 
 You may also do ONE thing with your hands, or nothing: show (bring a toy close to the baby), \
 point (point at a toy), give (put a toy in the baby's hands), put_in (put a toy into the cup or \
-box), put_on (put a toy on another toy). Use only the object ids listed in the scene.
+box), put_on (put a toy on another toy). Use only the object ids listed in the scene. Most turns \
+need no action: act about one turn in five. Never show or give a toy that is already in the \
+baby's hands, and leave toys marked "too big to move" where they are.
 
 Scaffolding level: {support:.2f} (1 = follow the baby's attention closely; lower = less help).
 
@@ -189,7 +196,8 @@ def build_user_message(v: CaregiverView) -> str:
     lines = [f"Turn {v.t}.", "Scene (id: what, where):"]
     for o in v.scene:
         fixed = "" if o.get("movable", True) else " (too big to move)"
-        lines.append(f"- {o['id']}: {o['colour']} {o['name']}{fixed}, {o['where']}")
+        say = f" (say \"{o['name']}\")" if o["id"] != o["name"] else ""
+        lines.append(f"- {o['id']}: {o['colour']} {o['name']}{say}{fixed}, {o['where']}")
     if v.baby_looking_at is None:
         lines.append("You can't see where the baby is looking.")
     elif v.baby_looking_at == "you":
@@ -208,8 +216,30 @@ def build_user_message(v: CaregiverView) -> str:
     return "\n".join(lines)
 
 
-def parse_reply(text: str, object_ids: set[str]) -> tuple[str | None, str | None, dict | None, str | None]:
-    """Validate an LLM reply. Returns attending_to, utterance, action, error."""
+_BAD_SPEECH = re.compile(r"[^A-Za-z0-9 ,.!?'\-]")
+
+
+def check_utterance(utt: str, max_words: int) -> str | None:
+    """Why an utterance can't be spoken to CHARITH, or None if it can.
+
+    Only plain English speech may reach the infant: no JSON debris, ids, symbols, other scripts or
+    run-on loops (all seen in the first live run, change of 2026-12-16)."""
+    if _BAD_SPEECH.search(utt):
+        return "utterance has characters that aren't plain speech"
+    if re.search(r"[A-Za-z]\d|\d[A-Za-z]", utt):
+        return "utterance contains an id"
+    n = len(utt.split())
+    if n > max_words:
+        return f"utterance has {n} words, more than max_words={max_words}"
+    return None
+
+
+def parse_reply(text: str, object_ids: set[str], max_words: int = 8
+                ) -> tuple[str | None, str | None, dict | None, str | None]:
+    """Validate an LLM reply. Returns attending_to, utterance, action, error.
+
+    A rejected utterance is dropped (the caregiver says nothing that turn) and the error is logged;
+    a valid attending_to and action in the same reply are kept."""
     try:
         d = json.loads(text)
     except json.JSONDecodeError as exc:
@@ -222,6 +252,10 @@ def parse_reply(text: str, object_ids: set[str]) -> tuple[str | None, str | None
         err, att = f"attending_to {att!r} is not an object id or 'baby'", None
     utt = d.get("utterance")
     utt = utt.strip() if isinstance(utt, str) and utt.strip() else None
+    if utt is not None:
+        bad = check_utterance(utt, max_words)
+        if bad:
+            err, utt = f"{err}; {bad}" if err else bad, None
     act = d.get("action")
     if not isinstance(act, dict) or act.get("type") in (None, "none"):
         act = None
@@ -238,9 +272,30 @@ class OllamaCaregiver:
         self.o = cfg["caregiver"]["ollama"]
         self.actions_on = cfg["flags"]["caregiver_actions"]
         self.seed = seed
+        self.rng = rng
+        self.recent_actions: list[tuple[int, str, str | None]] = []
         self.system = SYSTEM_PROMPT.format(max_words=self.c["max_words"], support=self.c["support"])
         if not self.actions_on:
             self.system += "\nToday you only talk: always use action type none."
+
+    def limit_action(self, t: int, act: dict | None) -> tuple[dict | None, dict | None]:
+        """Keep the LLM's hands in check, in code, since prompting alone did not.
+
+        Live runs (2026-12-16) showed both qwen2.5:7b and qwen3:14b acting on 99 of 100 turns,
+        pinning CHARITH's attention (gaze switch rate 0.06) and crowding out its own actions. An
+        action is kept with probability ``llm_action_rate`` and only if the same action on the same
+        object was not done in the last ``llm_action_cooldown`` turns. A dropped action is logged
+        in ``meta.suppressed_action``."""
+        if act is None:
+            return None, None
+        key = (act.get("type"), act.get("object"))
+        cd = int(self.c["llm_action_cooldown"])
+        if any(t - tt <= cd and (a, o) == key for tt, a, o in self.recent_actions):
+            return None, {**act, "reason": "cooldown"}
+        if self.rng.random() >= float(self.c["llm_action_rate"]):
+            return None, {**act, "reason": "rate"}
+        self.recent_actions = [x for x in self.recent_actions if t - x[0] <= cd] + [(t, *key)]
+        return act, None
 
     def request_body(self, v: CaregiverView) -> dict:
         body = {
@@ -276,10 +331,13 @@ class OllamaCaregiver:
                 continue
             raw = (resp.get("message") or {}).get("content", "")
             meta = {k: resp.get(k) for k in ("model", "eval_count", "prompt_eval_count", "total_duration")}
-            att, utt, act, err = parse_reply(raw, ids)
+            att, utt, act, err = parse_reply(raw, ids, int(self.c["max_words"]))
             if err is None or att is not None or utt is not None:
                 if not self.actions_on:
                     act = None
+                act, why = self.limit_action(v.t, act)
+                if why:
+                    meta = {**meta, "suppressed_action": why}
                 return CaregiverTurn(att, utt, act, self.name, time.monotonic() - t0, err, raw, meta)
         # Every attempt failed: the caregiver says and does nothing this turn, and the log says why.
         return CaregiverTurn(None, None, None, self.name, time.monotonic() - t0, err, raw, meta)

@@ -95,6 +95,24 @@ Samples: `you have the duck`, `lo ok at the duck`, `wha t's that`, `hello chari 
 
 No component was changed to fit these numbers, and both corpora are small and templated. Settling the cue design needs a decision made before the next run, and a held-out corpus.
 
+## Declared before the held-out test (2026-12-16, Charith chose this route)
+
+Written and committed before any run of the change below.
+
+* **Change:** `params.require_agreement` becomes `false`. A gap is then cut wherever the summed
+  forward and backward entropy rise is a local peak above 0, without needing both cues to rise.
+  Nothing else changes.
+* **Held-out speech:** new qwen3:14b nursery sessions, seeds 6 to 10, 100 turns each, at main
+  3ee57ab with the default nursery config. These sessions have not been run before, and nothing
+  was tuned on them.
+* **Primary test:** on that held-out speech, boundary F1 with the change must be at least 0.03
+  higher than with `require_agreement: true`. If it isn't, the change is rejected and the old
+  default stays.
+* **Non-regression check:** on the scripted corpus (seeds 1 to 8, 300 turns), boundary F1 with the
+  change must not fall by more than 0.03 from 0.667.
+* **Also reported, not used to decide:** token F1, the ablations on the held-out speech,
+  function-word P@10, and whether `known_words` fires.
+
 ## Running it
 
 ```bash

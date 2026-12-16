@@ -93,9 +93,24 @@ and fixed in the next change:
   hands (21 of 25 action errors). The prompt now says to act about one turn in five and never to
   show or give a held toy.
 
+## Second live run (2026-12-16, PR 3 head 8a65fde)
+
+qwen3:14b (pulled for acceptance) and qwen2.5:7b again, 100 turns, seed 1. The speech guard
+worked: in each run one reply said "look, block2!" and was dropped; nothing else bad reached
+CHARITH. qwen3:14b talks far better (vocabulary 40 against 18, real function words: the, you, at,
+it; "push it again", "you have the duck") but still loops ("green block" 31 times), at 2.9 s a
+turn. Replay control again gave contingent 0 and 0 gate candidates.
+
+Both models acted on 99 of 100 turns despite the prompt, pinning CHARITH's gaze (switch rate
+0.06, dominance 0.91) and cutting its own actions from 30 to 9. Fix: the Ollama backend now keeps
+an LLM action only with probability `caregiver.llm_action_rate` (0.2) and never repeats the same
+action on the same object within `llm_action_cooldown` (3) turns; dropped actions are logged in
+`meta.suppressed_action`. The scene now tells the model what to call `block1`/`block2`, and replay
+runs are named after their source so they no longer overwrite each other.
+
 ## Not done yet
 
-* No acceptance run on a 14B-class model yet.
+* A qwen3:14b rerun with the action limiter.
 * Nothing learns. Stage A attaches a sequence learner to the sound stream; Stage B adds the
   lexicon and uses the gate.
 * One world only. Project lesson from Path 3: a second nursery layout is needed before any

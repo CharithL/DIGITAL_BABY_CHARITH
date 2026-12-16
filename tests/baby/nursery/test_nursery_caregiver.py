@@ -110,3 +110,19 @@ def test_caregiver_actions_flag_reaches_prompt(ollama):
     import numpy as np
     cfg = load_config(overrides={"flags": {"caregiver_actions": False}})
     assert "only talk" in OllamaCaregiver(cfg, np.random.default_rng(0)).system
+
+
+def test_llm_action_rate_and_cooldown():
+    from charith.baby.nursery.caregiver import OllamaCaregiver
+    import numpy as np
+    cfg = load_config(overrides={"caregiver": {"llm_action_rate": 0.2, "llm_action_cooldown": 3}})
+    cg = OllamaCaregiver(cfg, np.random.default_rng(0))
+    kept = [cg.limit_action(t, {"type": "point", "object": f"o{t % 7}"})[0] for t in range(1, 2001)]
+    rate = sum(k is not None for k in kept) / len(kept)
+    assert 0.15 < rate < 0.25
+    cg = OllamaCaregiver(load_config(overrides={"caregiver": {"llm_action_rate": 1.0}}), np.random.default_rng(0))
+    assert cg.limit_action(1, {"type": "point", "object": "duck"})[0] is not None
+    act, why = cg.limit_action(3, {"type": "point", "object": "duck"})
+    assert act is None and why["reason"] == "cooldown"
+    assert cg.limit_action(5, {"type": "point", "object": "duck"})[0] is not None
+    assert cg.limit_action(6, {"type": "point", "object": "ball"})[0] is not None

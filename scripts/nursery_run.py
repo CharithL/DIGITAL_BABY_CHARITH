@@ -50,6 +50,9 @@ def main(argv: list[str] | None = None) -> dict:
     cfg = load_config(args.config, over)
     backend = cfg["caregiver"]["backend"] if cfg["flags"]["caregiver"] else "alone"
     tag = cfg["caregiver"]["ollama"]["model"].replace(":", "-").replace("/", "-") if backend == "ollama" else backend
+    if backend == "replay":   # name replays after their source, so two replays never share a folder
+        from pathlib import Path
+        tag = "replay-" + Path(cfg["caregiver"]["replay_log"]).parent.name
     run_id = args.run_id or f"{tag}_seed{args.seed}_{cfg['steps']}"
     out = f"{args.out}/{run_id}"
     summary = run_session(cfg, args.seed, out)

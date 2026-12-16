@@ -51,6 +51,8 @@ caregiver:
   p_speak: 0.7                 # scripted: chance of speaking in a turn
   p_act: 0.15                  # scripted: chance of an action in a turn
   p_follow: 0.85               # scripted: chance of following CHARITH's gaze when it can see it
+  llm_action_rate: 0.2         # ollama: chance an LLM-requested action is carried out (LLMs ask nearly every turn)
+  llm_action_cooldown: 3       # ollama: no repeat of the same action on the same object within this many turns
   history_turns: 4             # turns of recent history shown to the LLM
   max_words: 8
   ollama:

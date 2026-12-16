@@ -196,7 +196,8 @@ def build_user_message(v: CaregiverView) -> str:
     lines = [f"Turn {v.t}.", "Scene (id: what, where):"]
     for o in v.scene:
         fixed = "" if o.get("movable", True) else " (too big to move)"
-        lines.append(f"- {o['id']}: {o['colour']} {o['name']}{fixed}, {o['where']}")
+        say = f" (say \"{o['name']}\")" if o["id"] != o["name"] else ""
+        lines.append(f"- {o['id']}: {o['colour']} {o['name']}{say}{fixed}, {o['where']}")
     if v.baby_looking_at is None:
         lines.append("You can't see where the baby is looking.")
     elif v.baby_looking_at == "you":
@@ -271,9 +272,30 @@ class OllamaCaregiver:
         self.o = cfg["caregiver"]["ollama"]
         self.actions_on = cfg["flags"]["caregiver_actions"]
         self.seed = seed
+        self.rng = rng
+        self.recent_actions: list[tuple[int, str, str | None]] = []
         self.system = SYSTEM_PROMPT.format(max_words=self.c["max_words"], support=self.c["support"])
         if not self.actions_on:
             self.system += "\nToday you only talk: always use action type none."
+
+    def limit_action(self, t: int, act: dict | None) -> tuple[dict | None, dict | None]:
+        """Keep the LLM's hands in check, in code, since prompting alone did not.
+
+        Live runs (2026-12-16) showed both qwen2.5:7b and qwen3:14b acting on 99 of 100 turns,
+        pinning CHARITH's attention (gaze switch rate 0.06) and crowding out its own actions. An
+        action is kept with probability ``llm_action_rate`` and only if the same action on the same
+        object was not done in the last ``llm_action_cooldown`` turns. A dropped action is logged
+        in ``meta.suppressed_action``."""
+        if act is None:
+            return None, None
+        key = (act.get("type"), act.get("object"))
+        cd = int(self.c["llm_action_cooldown"])
+        if any(t - tt <= cd and (a, o) == key for tt, a, o in self.recent_actions):
+            return None, {**act, "reason": "cooldown"}
+        if self.rng.random() >= float(self.c["llm_action_rate"]):
+            return None, {**act, "reason": "rate"}
+        self.recent_actions = [x for x in self.recent_actions if t - x[0] <= cd] + [(t, *key)]
+        return act, None
 
     def request_body(self, v: CaregiverView) -> dict:
         body = {
@@ -313,6 +335,9 @@ class OllamaCaregiver:
             if err is None or att is not None or utt is not None:
                 if not self.actions_on:
                     act = None
+                act, why = self.limit_action(v.t, act)
+                if why:
+                    meta = {**meta, "suppressed_action": why}
                 return CaregiverTurn(att, utt, act, self.name, time.monotonic() - t0, err, raw, meta)
         # Every attempt failed: the caregiver says and does nothing this turn, and the log says why.
         return CaregiverTurn(None, None, None, self.name, time.monotonic() - t0, err, raw, meta)

@@ -59,6 +59,26 @@ def test_parse_reply_validates():
     assert parse_reply("{oops", ids)[3].startswith("bad JSON")
 
 
+@pytest.mark.parametrize("utt,why", [
+    ("big box}'}\noriously", "plain speech"),            # JSON debris from the first live run
+    ("look at the 大 box", "plain speech"),
+    ("give me block2", "id"),
+    ("look duck yellow duck here look duck yellow duck more duck", "max_words"),
+    ("```json", "plain speech"),
+])
+def test_parse_reply_rejects_bad_speech(utt, why):
+    att, said, act, err = parse_reply(json.dumps({"attending_to": "duck", "utterance": utt,
+                                                  "action": {"type": "point", "object": "duck"}}), {"duck"})
+    assert said is None and why in err
+    assert att == "duck" and act == {"type": "point", "object": "duck"}   # the rest of the reply is kept
+
+
+def test_parse_reply_keeps_normal_baby_talk():
+    for utt in ("Look, the ball!", "you have the duck", "uh-oh! where did it go?", "that's a cup"):
+        assert parse_reply(json.dumps({"attending_to": "baby", "utterance": utt, "action": {"type": "none"}}),
+                           set())[1] == utt
+
+
 def test_ollama_session_request_and_log(ollama, tmp_path):
     cfg = load_config(overrides={"steps": 6, "caregiver": {"backend": "ollama", "ollama": {
         "host": ollama.url, "model": "fake:1b", "retries": 0}}})

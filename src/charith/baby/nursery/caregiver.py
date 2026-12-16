@@ -17,6 +17,7 @@ sound) and its action (as a change in the world) ever reach CHARITH.
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -155,11 +156,17 @@ thing. Repeat its name often.
 - Respond to what the baby just did or said. If it babbles, answer it.
 - Use everyday words for the toys: the names given in the scene. Sometimes say colours, "in", \
 "on", "up", "down", "more", "one", "two".
+- Vary your words. Don't repeat your last sentence, and don't just say a name twice ("ball \
+ball"). Use little sentences with small words, the way parents do: "look, the ball!", "you have \
+the duck", "that's a cup", "where did it go?".
+- Plain English words only: no ids like block2, no symbols, no notes to anyone.
 - You may stay silent for a turn (utterance null).
 
 You may also do ONE thing with your hands, or nothing: show (bring a toy close to the baby), \
 point (point at a toy), give (put a toy in the baby's hands), put_in (put a toy into the cup or \
-box), put_on (put a toy on another toy). Use only the object ids listed in the scene.
+box), put_on (put a toy on another toy). Use only the object ids listed in the scene. Most turns \
+need no action: act about one turn in five. Never show or give a toy that is already in the \
+baby's hands, and leave toys marked "too big to move" where they are.
 
 Scaffolding level: {support:.2f} (1 = follow the baby's attention closely; lower = less help).
 
@@ -208,8 +215,30 @@ def build_user_message(v: CaregiverView) -> str:
     return "\n".join(lines)
 
 
-def parse_reply(text: str, object_ids: set[str]) -> tuple[str | None, str | None, dict | None, str | None]:
-    """Validate an LLM reply. Returns attending_to, utterance, action, error."""
+_BAD_SPEECH = re.compile(r"[^A-Za-z0-9 ,.!?'\-]")
+
+
+def check_utterance(utt: str, max_words: int) -> str | None:
+    """Why an utterance can't be spoken to CHARITH, or None if it can.
+
+    Only plain English speech may reach the infant: no JSON debris, ids, symbols, other scripts or
+    run-on loops (all seen in the first live run, change of 2026-12-16)."""
+    if _BAD_SPEECH.search(utt):
+        return "utterance has characters that aren't plain speech"
+    if re.search(r"[A-Za-z]\d|\d[A-Za-z]", utt):
+        return "utterance contains an id"
+    n = len(utt.split())
+    if n > max_words:
+        return f"utterance has {n} words, more than max_words={max_words}"
+    return None
+
+
+def parse_reply(text: str, object_ids: set[str], max_words: int = 8
+                ) -> tuple[str | None, str | None, dict | None, str | None]:
+    """Validate an LLM reply. Returns attending_to, utterance, action, error.
+
+    A rejected utterance is dropped (the caregiver says nothing that turn) and the error is logged;
+    a valid attending_to and action in the same reply are kept."""
     try:
         d = json.loads(text)
     except json.JSONDecodeError as exc:
@@ -222,6 +251,10 @@ def parse_reply(text: str, object_ids: set[str]) -> tuple[str | None, str | None
         err, att = f"attending_to {att!r} is not an object id or 'baby'", None
     utt = d.get("utterance")
     utt = utt.strip() if isinstance(utt, str) and utt.strip() else None
+    if utt is not None:
+        bad = check_utterance(utt, max_words)
+        if bad:
+            err, utt = f"{err}; {bad}" if err else bad, None
     act = d.get("action")
     if not isinstance(act, dict) or act.get("type") in (None, "none"):
         act = None
@@ -276,7 +309,7 @@ class OllamaCaregiver:
                 continue
             raw = (resp.get("message") or {}).get("content", "")
             meta = {k: resp.get(k) for k in ("model", "eval_count", "prompt_eval_count", "total_duration")}
-            att, utt, act, err = parse_reply(raw, ids)
+            att, utt, act, err = parse_reply(raw, ids, int(self.c["max_words"]))
             if err is None or att is not None or utt is not None:
                 if not self.actions_on:
                     act = None

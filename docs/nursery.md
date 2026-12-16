@@ -75,10 +75,27 @@ Sample (scripted, seed 1; J joint, L labels the gazed thing, R responds to an ac
    8 [JR  ] CHARITH looks at ball (0.07), drop ball | caregiver attends ball, says "uh oh, down goes the block"
 ```
 
+## First live run (2026-12-16, Charith's PC)
+
+qwen2.5:7b (qwen3:14b was not installed), 100 turns, seed 1, commit 52a97d4. The loop worked:
+about 0.6 s a turn after a 55 s model load. Contingent 0.95 and 82 gate candidates live; replaying
+the same speech to seed 2 gave contingent 0 and 0 gate candidates, as designed. Problems found
+and fixed in the next change:
+
+* An utterance of JSON debris with a Chinese meta-comment passed the parser and reached CHARITH
+  as speech; four replies looped past `num_predict` and broke the JSON; `max_words` was not
+  enforced. Now `check_utterance` drops any utterance with symbols, other scripts, ids like
+  `block2` or more than `max_words` words (logged as an error), and `num_predict` is 80.
+* The model locked into "X X." templates ("Block block." 43 times; 14-word vocabulary, almost no
+  function words, against 43 for the scripted parent). The prompt now asks it to vary its words
+  and use little sentences with small words.
+* It asked for an action on 96 of 100 turns, mostly showing or giving a toy already in the baby's
+  hands (21 of 25 action errors). The prompt now says to act about one turn in five and never to
+  show or give a held toy.
+
 ## Not done yet
 
-* No run with a real Ollama model yet: the cloud container has no Ollama, so the backend is
-  tested against a fake `/api/chat` server. The first live run belongs on Charith's machine.
+* No acceptance run on a 14B-class model yet.
 * Nothing learns. Stage A attaches a sequence learner to the sound stream; Stage B adds the
   lexicon and uses the gate.
 * One world only. Project lesson from Path 3: a second nursery layout is needed before any

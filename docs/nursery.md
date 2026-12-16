@@ -108,9 +108,17 @@ action on the same object within `llm_action_cooldown` (3) turns; dropped action
 `meta.suppressed_action`. The scene now tells the model what to call `block1`/`block2`, and replay
 runs are named after their source so they no longer overwrite each other.
 
+Limiter rerun (qwen3:14b, seed 1, commit 242a1a7): applied actions 99 → 13 (85 suppressed: 59
+by rate, 26 by cooldown; the model still asks on 98 turns), CHARITH's own actions 9 → 20, gaze
+switch rate 0.06 → 0.52, dominance 0.91 → 0.42, gaze on the caregiver's face 1% → 14%. No ids in
+any reply; vocabulary 38, 40 distinct utterances, top repeat "you have the duck" 10 times.
+Joint attention 0.97, contingent 0.83, gate candidates 79 → 29 (scripted parent: 39): the long
+pointing-held stretches were inflating the count.
+
 ## Not done yet
 
-* A qwen3:14b rerun with the action limiter.
+* Only seed 1 has live runs; more seeds before reading anything into the rates.
+* "look, the X!" is still the main template. Stage A will show whether the input is varied enough.
 * Nothing learns. Stage A attaches a sequence learner to the sound stream; Stage B adds the
   lexicon and uses the gate.
 * One world only. Project lesson from Path 3: a second nursery layout is needed before any

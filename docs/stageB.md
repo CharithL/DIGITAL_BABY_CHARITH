@@ -118,6 +118,65 @@ not responding to CHARITH). Not declared in advance.
   silent-e syllable fixes, and a caregiver who sometimes says a word on its own ("blue!"), which
   infant-directed speech does and which would give `known_words` something to use.
 
+## Declared before test 5: bare words and whole known words (2026-12-17; Charith chose "Caregiver says some bare words")
+
+Written and committed before the run.
+
+* **Why:** in the live colour test, colour meaning only reached fragments that straddle two words.
+  Real caregivers say about one utterance in ten as a single word, and a word heard alone is a
+  boundary signal that needs no statistics.
+* **Change (two flags, adopted together or not at all):**
+  * nursery `flags.caregiver_bare_words: true`: on about 15% of turns (`bare_word_rate`, chosen in
+    code) the LLM is asked to say just one word, the colour or name of the toy it is attending
+    to. The word is the LLM's choice.
+  * Stage A `flags.known_words_whole: true`: a word already heard alone at least twice is kept
+    whole, with no cut inside it, both when heard alone and inside running speech.
+  * Scripted preview (mixed colours, seeds 51 to 54, support 0.3): with both, yellow and green are
+    learned whole (purity 1.0), red and blue are pure but rarer; with either flag alone, no colour
+    word is learned. On the scripted Stage A corpus, `known_words_whole` raised boundary F1 from
+    .574 to .639.
+* **Live runs:** qwen3:14b, mixed-colour nursery, 4 sessions × 150 turns, seeds 51 to 54 (fresh),
+  code seed 7, default support. Run A: current defaults. Run B: both flags on.
+* **Decision rule:** adopt both flags as defaults if all three hold:
+  1. Run B has at least 2 colour words known whole (n ≥ 3) with mean colour purity at least 0.8,
+     and more than run A;
+  2. run B knows at least as many shape words as run A;
+  3. on run A's speech (no bare-word requests), Stage A boundary F1 with `known_words_whole` on is
+     no more than 0.01 below the current defaults (non-regression on ordinary LLM speech).
+  Otherwise keep both off.
+* **Also reported, not part of the rule:** how often the LLM obeyed a bare-word request,
+  comprehension scores, Stage A F1 on run B's speech.
+
+### Test 5 result: adopted
+
+Fresh seeds 51 to 54, qwen3:14b, mixed-colour nursery, at 33c7cb4 (run on Charith's PC).
+
+| | Bindings | Shape words known | Shape purity | Colour words known | Colour purity | Comprehension shape / colour |
+|---|---|---|---|---|---|---|
+| Run A (defaults) | 145 | 3 | .985 | 1 (red) | .769 | 4/5, 5/5 |
+| Run B (both flags) | 129 | **5** | 1.00 | **2** (red, blue) | 1.00 | 5/5, 4/5 |
+
+Stage A boundary F1 (token F1) on each run's speech:
+
+| Speech | Defaults | `known_words_whole` on |
+|---|---|---|
+| Run A (no bare words) | .640 (.334) | .638 (.324) |
+| Run B (bare words) | .635 (.343) | **.724 (.545)** |
+
+* All three parts of the rule hold: 2 colour words known at purity 1.0, more than run A's 1;
+  5 shape words against 3; on run A's speech F1 fell only .002 (bar .01). **Both flags are now on
+  by default.**
+* The gain needs both parts: either alone leaves F1 at about .64; together +.08 boundary F1 and
+  +.20 token F1. This is the first time `known_words` has had a real effect on LLM speech.
+* qwen3 obeyed 90 of 93 bare-word requests with one word, but chose toy names far more often than
+  colours (cup 16, ball 14, block 14, box 12, blue 10, duck 6, red 5, yellow 1, green 1). So
+  "cup" and "block" are now whole words (n 30 and 24, purity 1.0), while green, yellow and brown
+  are still fragments.
+* Side effect: short phrases heard alone become words too ("redball", "blueball", "redcup").
+  They bind correctly (redball → sphere and red) but are two-word chunks.
+* Run A learned "red" whole without help (n 13, purity .769), so the colour step is smaller than
+  the shape step.
+
 ## Running it
 
 ```bash

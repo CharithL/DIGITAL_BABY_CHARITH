@@ -143,6 +143,7 @@ class SequenceLearner:
                     if a is not None and b is not None:
                         scores[g] += a - b
                         self._b[g] += a - b
+        self._known_inside: set[int] = set()
         self._known_edges = self._known_word_edges(units) if self.flags["known_words"] else set()
         return scores
 
@@ -164,6 +165,7 @@ class SequenceLearner:
                     hit = j
                     break
             if hit:
+                self._known_inside.update(range(i, hit - 1))
                 if i > 0:
                     edges.add(i - 1)
                 if hit < L:
@@ -179,6 +181,10 @@ class SequenceLearner:
         if len(units) <= 1:
             return [tuple(units)] if units else []
         s = self.gap_scores(units)
+        if (self.flags["known_words"] and self.flags["known_words_whole"]
+                and int(self.p["known_min_len"]) <= len(units) <= int(self.p["known_max_len"])
+                and self.isolated.get(tuple(units), 0) >= int(self.p["known_min_count"])):
+            return [tuple(units)]   # the whole utterance is a known word ("blue!")
         thr = float(self.p["threshold"])
         cuts = []
         for g, v in enumerate(s):
@@ -187,6 +193,8 @@ class SequenceLearner:
             agree = True
             if self.flags["cue_forward"] and self.flags["cue_backward"] and self.p["require_agreement"]:
                 agree = self._f[g] > 0 and self._b[g] > 0
+            if self.flags["known_words_whole"] and g in self._known_inside:
+                continue   # a known word is heard whole: no cut inside it
             if (v > thr and v >= left and v >= right and agree) or g in self._known_edges:
                 cuts.append(g + 1)
         out, start = [], 0

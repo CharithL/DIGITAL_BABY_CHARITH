@@ -6,6 +6,7 @@ flags:
   utterance_edges: true        # pauses enter the counts as an edge symbol; on since test 4
                                # (declared, docs/stageA.md): held-out LLM speech F1 0.568 -> 0.620
   known_words: true            # known lexicon chunks pull boundaries to their edges
+  known_words_whole: false     # a known word found in running speech is kept whole (no cut inside it)
   fw_context_diversity: true   # function-word ranking uses neighbour diversity, not frequency alone
 params:
   units: letters               # letters | syllables (the ear's syllable stand-in, language/units.py)

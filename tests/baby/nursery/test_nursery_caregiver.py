@@ -126,3 +126,22 @@ def test_llm_action_rate_and_cooldown():
     assert act is None and why["reason"] == "cooldown"
     assert cg.limit_action(5, {"type": "point", "object": "duck"})[0] is not None
     assert cg.limit_action(6, {"type": "point", "object": "ball"})[0] is not None
+
+
+def test_bare_word_turns_reach_the_prompt():
+    from charith.baby.nursery.caregiver import BARE_WORD_LINE, OllamaCaregiver
+    import numpy as np
+    from charith.baby.nursery.caregiver import CaregiverView
+    v = CaregiverView(t=1, scene=[], baby_looking_at=None, baby_did=None, baby_action=None,
+                      baby_said=None, events=[], history=[], support=1.0)
+    off = OllamaCaregiver(load_config(), np.random.default_rng(0), seed=3)
+    on = OllamaCaregiver(load_config(overrides={"flags": {"caregiver_bare_words": True},
+                                                "caregiver": {"bare_word_rate": 0.15}}),
+                         np.random.default_rng(0), seed=3)
+    asked = []
+    for _ in range(400):
+        on.bare_turn = on.bare.now()
+        asked.append(BARE_WORD_LINE in on.request_body(v)["messages"][1]["content"])
+        off.bare_turn = off.bare.now()
+        assert BARE_WORD_LINE not in off.request_body(v)["messages"][1]["content"]
+    assert 0.1 < sum(asked) / len(asked) < 0.2

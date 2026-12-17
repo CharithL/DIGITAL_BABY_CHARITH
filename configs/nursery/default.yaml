@@ -14,6 +14,7 @@ flags:
   attention_cue: true          # core bias: what the caregiver shows or points at grabs attention
   attention_speech: true       # core bias: speech onset draws attention to the caregiver's face
   infant_sees_caregiver_gaze: true  # CHARITH sees which toy the caregiver's head is turned to
+  caregiver_bare_words: false  # true = now and then the caregiver says one word alone ("Blue!"); see bare_word_rate
   hear_word_boundaries: false  # false = CHARITH hears letters with no spaces, as speech has no gaps
 
 world:
@@ -55,6 +56,7 @@ caregiver:
   p_follow: 0.85               # scripted: chance of following CHARITH's gaze when it can see it
   llm_action_rate: 0.2         # ollama: chance an LLM-requested action is carried out (LLMs ask nearly every turn)
   llm_action_cooldown: 3       # ollama: no repeat of the same action on the same object within this many turns
+  bare_word_rate: 0.15         # caregiver_bare_words: share of speaking turns given as one word alone
   history_turns: 4             # turns of recent history shown to the LLM
   max_words: 8
   ollama:

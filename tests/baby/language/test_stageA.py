@@ -114,3 +114,9 @@ def test_syllable_units_run_and_report_ceiling(corpus):
     r = run_prequential(SequenceLearner(cfg), corpus)
     assert r["units"] == "syllables" and 0.5 < r["unit_boundary_ceiling"] < 1.0
     assert r["overall"]["boundary_recall"] <= r["unit_boundary_ceiling"] + 1e-9
+
+
+def test_ablation_known_words_whole(corpus, full):
+    # Keeping known words whole removes cuts inside them: precision rises on scripted speech.
+    on = run(corpus, known_words_whole=True)["overall"]
+    assert on["boundary_precision"] > full["overall"]["boundary_precision"] + 0.03

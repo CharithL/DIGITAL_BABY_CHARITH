@@ -76,3 +76,25 @@ def test_word_boundaries_flag(tmp_path):
     cfg = load_config(overrides={"steps": 30, "flags": {"hear_word_boundaries": True}})
     run_session(cfg, 1, tmp_path)
     assert any(" " in r["infant"]["heard"] for r in load_steps(tmp_path))
+
+
+
+def _utterances(flag, tmp_path, steps=300):
+    import json
+    cfg = load_config(overrides={"steps": steps, "flags": {"caregiver_bare_words": flag}})
+    out = []
+    for s in SEEDS:
+        d = tmp_path / f"{flag}_{s}"
+        summ = run_session(cfg, s, out_dir=d)
+        out += [json.loads(l)["caregiver"]["utterance"] for l in open(d / "steps.jsonl")]
+    return [u for u in out if u], summ
+
+
+def test_bare_words_flag_gives_single_word_utterances(tmp_path):
+    off, _ = _utterances(False, tmp_path)
+    on, _ = _utterances(True, tmp_path)
+    one = lambda us: sum(len(u.split()) == 1 for u in us) / len(us)  # noqa: E731
+    colours = {"red", "blue", "yellow", "green", "brown"}
+    bare_colours = lambda us: sum(u.strip("!.").lower() in colours for u in us)  # noqa: E731
+    assert one(on) > one(off) + 0.08
+    assert bare_colours(off) == 0 and bare_colours(on) > 10

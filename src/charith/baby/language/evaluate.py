@@ -18,6 +18,7 @@ from typing import Iterable
 
 from ..nursery.infant import hear
 from .sequence import SequenceLearner, letters
+from .units import to_units
 
 FUNCTION_WORDS = frozenset("""
 the a an this that these those you your i me my it its he she we they him her them our
@@ -77,12 +78,28 @@ def boundary_scores(pred: list[list], gold: list[list]) -> dict:
             "token_f1": round(f(ttp, tfp, tfn), 3)}
 
 
+def unit_ceiling(corpus: list[dict], kind: str) -> float:
+    """Share of true word boundaries that fall on a unit edge (the most recall can reach)."""
+    hit = tot = 0
+    for c in corpus:
+        edges, pos = set(), 0
+        for u in to_units(c["units"], kind)[:-1]:
+            pos += len(u)
+            edges.add(pos)
+        g = _bounds(c["gold"])
+        hit += len(g & edges)
+        tot += len(g)
+    return round(hit / tot, 3) if tot else 1.0
+
+
 def run_prequential(learner: SequenceLearner, corpus: list[dict], blocks: int = 5) -> dict:
+    kind = learner.p.get("units", "letters")
     preds, golds = [], []
     for item in corpus:
-        preds.append(["".join(c) for c in learner.segment(item["units"])])
+        units = to_units(item["units"], kind)
+        preds.append(["".join(c) for c in learner.segment(units)])
         golds.append(item["gold"])
-        learner.learn(item["units"])
+        learner.learn(units)
     n = len(corpus)
     curve = []
     for b in range(blocks):
@@ -94,7 +111,8 @@ def run_prequential(learner: SequenceLearner, corpus: list[dict], blocks: int = 
     lex = ["".join(w) for w, _ in learner.words(min_count=3)]
     gold_types = {w for g in golds for w in g}
     fw = function_word_score(learner)
-    return {"utterances": n, "overall": boundary_scores(preds, golds), "final_block": last,
+    return {"utterances": n, "units": kind, "unit_boundary_ceiling": unit_ceiling(corpus, kind),
+            "overall": boundary_scores(preds, golds), "final_block": last,
             "curve": curve, "lexicon_size": len(lex),
             "lexicon_precision": round(sum(w in gold_types for w in lex) / len(lex), 3) if lex else 0.0,
             "top_words": ["".join(w) for w, _ in learner.words(top=20)],

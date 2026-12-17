@@ -132,6 +132,25 @@ Observed on the held-out speech but not declared, so these are leads, not findin
 * "look" was still split as "lo ok" everywhere.
 * The held-out speech was harder than seeds 1 to 5: 0.447 against 0.538 with the same settings.
 
+## Declared before test 2: syllable-like units (2026-12-17, Charith chose this route)
+
+Written and committed before running the change on any corpus. The unit tests use a small
+scripted corpus only to check that the code runs; no scores from them were read.
+
+* **Change:** `params.units` becomes `syllables`. CHARITH's ear groups the letter stream into
+  syllable-like units (`language/units.py`: vowel-letter nuclei stand in for sonority peaks, and
+  consonants are split between them with no word knowledge). Everything else stays at the
+  current defaults, including `require_agreement: true` and `utterance_edges: false`.
+* **Held-out speech:** new qwen3:14b nursery sessions, seeds 11 to 15, 100 turns each, at main
+  79dbeb8. They have not been run before.
+* **Primary test:** on that speech, boundary F1 (scored on letter positions, as before) must be
+  at least 0.03 higher with syllables than with letters.
+* **Non-regression check:** on the scripted corpus (seeds 1 to 8, 300 turns), boundary F1 with
+  syllables must not fall by more than 0.03 from 0.667.
+* **Both must hold for the change to be adopted.** Otherwise `units` stays `letters`.
+* **Also reported, not used to decide:** token F1, the ceiling (the share of true boundaries on
+  a syllable edge), the ablations, function-word P@10, and whether `known_words` fires.
+
 ## Running it
 
 ```bash

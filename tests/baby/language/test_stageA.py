@@ -97,3 +97,18 @@ def test_live_hook_learns_from_heard_speech():
 def test_letters_and_function_word_list():
     assert letters("lookthe ball") == list("lookfheball".replace("f", "t"))
     assert "the" in FUNCTION_WORDS and "ball" not in FUNCTION_WORDS
+
+
+def test_syllabify_is_word_blind_and_lossless():
+    from charith.baby.language.units import syllabify
+    assert syllabify("theduck") == ["the", "duck"]
+    assert syllabify("charith") == ["cha", "rith"]
+    for s in ("lookattheball", "youhavetheduck", "what'sthat", "box", "pfft"):
+        assert "".join(syllabify(s)) == s
+
+
+def test_syllable_units_run_and_report_ceiling(corpus):
+    cfg = load_config(overrides={"params": {"units": "syllables"}})
+    r = run_prequential(SequenceLearner(cfg), corpus)
+    assert r["units"] == "syllables" and 0.5 < r["unit_boundary_ceiling"] < 1.0
+    assert r["overall"]["boundary_recall"] <= r["unit_boundary_ceiling"] + 1e-9

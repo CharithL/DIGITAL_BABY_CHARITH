@@ -20,9 +20,10 @@ import datetime as _dt
 import json
 import re
 import subprocess
+import threading
 from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -70,7 +71,9 @@ def describe_infant(events: list[dict], action: str, target: str | None, world: 
 
 
 def run_session(cfg: dict, seed: int, out_dir: str | Path | None = None,
-                learners: list[Learner] | None = None, caregiver: Any = None) -> dict:
+                learners: list[Learner] | None = None, caregiver: Any = None, *,
+                on_step: Callable[[dict], None] | None = None,
+                stop: threading.Event | None = None) -> dict:
     ss = np.random.SeedSequence(seed)
     r_world, r_infant, r_care = (np.random.default_rng(s) for s in ss.spawn(3))
     world = Nursery(cfg, r_world)
@@ -99,6 +102,8 @@ def run_session(cfg: dict, seed: int, out_dir: str | Path | None = None,
     heard, spoke = "", False
     try:
         for t in range(1, int(cfg["steps"]) + 1):
+            if stop is not None and stop.is_set():
+                break
             percept = world.infant_percept()
             it = infant.step(t, percept, heard, spoke)
             gaze_oid = FACE if it.gaze == FACE else world.slot_to_oid[it.gaze]
@@ -168,6 +173,8 @@ def run_session(cfg: dict, seed: int, out_dir: str | Path | None = None,
             if fh:
                 fh.write(json.dumps(rec) + "\n")
                 fh.flush()
+            if on_step is not None:
+                on_step(rec)
             hist.append({"t": t, "baby_looking_at": (view.baby_looking_at if caregiver else None) or "unknown",
                          "baby_did": did, "baby_said": it.vocalisation, "utterance": ct.utterance})
             heard = hear(ct.utterance, flags["hear_word_boundaries"])

@@ -1,0 +1,86 @@
+"""Play with CHARITH in a browser, or watch an existing nursery caregiver."""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import threading
+import time
+from pathlib import Path
+
+import _bootstrap  # noqa: F401  (threads + path)
+from charith.baby.face.config import CAREGIVERS, face_config, nursery_config
+from charith.baby.face.mind import load_mind, new_mind, save_mind
+from charith.baby.face.server import FaceServer, FaceSession
+from charith.baby.nursery.session import git_state, run_session
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--config", help="YAML overrides for configs/face/default.yaml")
+    ap.add_argument("--caregiver", choices=CAREGIVERS)
+    ap.add_argument("--host", help="explicitly change the local bind address")
+    ap.add_argument("--port", type=int)
+    ap.add_argument("--no-learn", action="store_true")
+    ap.add_argument("--fresh-mind", action="store_true", help="ignore the previous checkpoint")
+    ap.add_argument("--nursery-config")
+    ap.add_argument("--seed", type=int, default=int(time.time()))
+    ap.add_argument("--out", type=Path, help="session log directory")
+    args = ap.parse_args(argv)
+    overrides = {k: v for k, v in vars(args).items()
+                 if k in ("caregiver", "host", "port", "nursery_config") and v is not None}
+    if args.no_learn:
+        overrides["learn"] = False
+    face = face_config(args.config, overrides)
+    cfg = nursery_config(face)
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    out = args.out or Path("runs/face") / stamp
+    path = Path(face["mind_file"])
+    code_seed = face["code_seed"]
+    mind = None
+    if face["learn"]:
+        mind = new_mind() if args.fresh_mind or not path.exists() else load_mind(path, code_seed)
+    session = FaceSession(cfg, face, mind)
+    commit = git_state()["git_commit"]
+
+    def checkpoint() -> None:
+        if mind is not None:
+            save_mind(path, mind, code_seed, commit)
+
+    def on_step(rec: dict) -> None:
+        session.on_step(rec)
+        if rec["t"] % 100 == 0:
+            checkpoint()
+
+    errors = []
+
+    def run() -> None:
+        try:
+            run_session(cfg, args.seed, out, learners=[mind] if mind else [],
+                        caregiver=session.human, on_step=on_step, stop=session.stop)
+            checkpoint()
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            session.finish(success=not errors)
+
+    with FaceServer((face["host"], face["port"]), session) as server:
+        host = "localhost" if face["host"] == "127.0.0.1" else face["host"]
+        print(f"Open http://{host}:{server.server_port} in Chrome or Edge", flush=True)
+        worker = threading.Thread(target=run, name="nursery")
+        worker.start()
+        # A short accept timeout keeps Ctrl+C responsive on Windows too.
+        server.timeout = 0.2
+        try:
+            while worker.is_alive():
+                server.handle_request()
+        except KeyboardInterrupt:
+            session.control({"kind": "stop"})
+        finally:
+            worker.join()
+    if errors:
+        raise errors[0]
+    print(f"Session log: {out}")
+
+
+if __name__ == "__main__":
+    main()

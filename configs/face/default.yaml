@@ -1,0 +1,10 @@
+port: 8765
+host: 127.0.0.1
+turn_seconds: 1.0
+caregiver: human  # human | scripted | ollama
+learn: true
+code_seed: 7
+mind_file: runs/face/mind.pkl
+max_turns: 100000
+nursery_config: null
+babble_sound: true

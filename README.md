@@ -35,6 +35,8 @@ stream from statistics alone (no word list, no embeddings). See [`docs/stageA.md
 gate (dominance, joint attention, contingency), judged from CHARITH's own percepts. See
 [`docs/stageB.md`](docs/stageB.md).
 
+[Play with CHARITH in the 3D nursery](docs/face3d.md) with `python scripts/face_run.py`.
+
 ---
 
 ## How the code fits together

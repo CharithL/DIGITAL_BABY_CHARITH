@@ -90,3 +90,24 @@ def test_bare_words_with_whole_known_words_ground_colour_words():
     assert both["words_known"] >= 2 and both["mean_p_true"] > 0.8
     assert run_stageB(**kw, nursery_over=bare, a_over=split)["purity"]["colour"]["words_known"] == 0
     assert run_stageB(**kw, nursery_over=no_bare, a_over=whole)["purity"]["colour"]["words_known"] == 0
+
+
+def test_stageB_run_saves_a_checkpoint_and_carries_lineage(tmp_path):
+    import json
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+    import stageB_run
+    from charith.baby.language.checkpoint import load_mind
+    r1 = stageB_run.main(["--sessions", "2", "--steps", "40", "--out", str(tmp_path / "a"), "--replay-control"])
+    p1 = tmp_path / "a" / "live" / "mind.pkl"
+    m1, meta1 = load_mind(p1, code_seed=7)
+    assert [s["seed"] for s in meta1["sessions"]] == [1, 2]
+    assert meta1["stats"]["bindings"] == r1["full"]["bindings"]
+    assert (tmp_path / "a" / "replay" / "mind.pkl").exists()
+    json.loads((tmp_path / "a" / "stageB_results.json").read_text())   # objects were dropped
+    stageB_run.main(["--sessions", "1", "--steps", "40", "--first-seed", "3", "--from-mind", str(p1),
+                     "--out", str(tmp_path / "b")])
+    m2, meta2 = load_mind(tmp_path / "b" / "live" / "mind.pkl", code_seed=7)
+    assert [s["seed"] for s in meta2["sessions"]] == [1, 2, 3] and meta2["parent"] == str(p1)
+    assert m2.seq.utterances_heard > m1.seq.utterances_heard

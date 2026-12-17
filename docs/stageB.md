@@ -177,6 +177,16 @@ Stage A boundary F1 (token F1) on each run's speech:
 * Run A learned "red" whole without help (n 13, purity .769), so the colour step is smaller than
   the shape step.
 
+## Checkpoints: CHARITH's brain is kept
+
+Every `stageB_run.py` run now saves the CHARITH it raised as `<out>/live/mind.pkl` (and
+`<out>/replay/mind.pkl` for the replay control), with a readable `mind.pkl.json` beside it: the
+Stage A and Stage B state, flags, the perceptual codes its words are bound to, and one lineage row
+per nursery session it lived through. Files are never overwritten. `--from-mind PATH` keeps raising
+a saved CHARITH (same `--code-seed` and nursery config, or it refuses), and the lineage carries
+on. The format is `language/checkpoint.py`, shared with the 3D face. Gate ablations still start
+from a new CHARITH, since they compare conditions.
+
 ## Running it
 
 ```bash

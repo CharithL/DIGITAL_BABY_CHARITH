@@ -82,14 +82,20 @@ def decode_grounded(mind: InfantMind, world: Nursery, kind: str = "shape", top: 
 def run_stageB(sessions: int, steps: int, code_seed: int = 7, nursery_over: dict | None = None,
                b_over: dict | None = None, a_over: dict | None = None, out: Path | None = None,
                first_seed: int = 1, replay_from: Path | None = None,
-               nursery_file: str | None = None) -> dict:
+               nursery_file: str | None = None, mind: InfantMind | None = None) -> dict:
     """``replay_from``: a folder of an earlier run_stageB (``out``); each session then replays the
-    caregiver of the same-numbered session there, blind to this CHARITH (the replay control)."""
+    caregiver of the same-numbered session there, blind to this CHARITH (the replay control).
+
+    ``mind``: carry on raising this CHARITH (e.g. one loaded from a checkpoint) instead of a new
+    one. The result holds the mind itself under ``"mind"``, the world used for the tests under
+    ``"world"``, and one lineage row per session under ``"session_rows"``, so the caller can save
+    a checkpoint (``language/checkpoint.py``)."""
     ncfg = nursery_config(nursery_file, overrides={"steps": steps, "world": {"code_seed": code_seed},
                                      **(nursery_over or {})})
-    seq = SequenceLearner(stageA_config(overrides=a_over))
-    mind = InfantMind(seq, WordLearner(stageB_config(b_over), seq))
-    summaries = []
+    if mind is None:
+        seq = SequenceLearner(stageA_config(overrides=a_over))
+        mind = InfantMind(seq, WordLearner(stageB_config(b_over), seq))
+    summaries, rows = [], []
     for s in range(first_seed, first_seed + sessions):
         d = out / f"session_seed{s}" if out else None
         cfg_s = ncfg
@@ -97,7 +103,11 @@ def run_stageB(sessions: int, steps: int, code_seed: int = 7, nursery_over: dict
             cfg_s = copy.deepcopy(ncfg)
             cfg_s["caregiver"]["backend"] = "replay"
             cfg_s["caregiver"]["replay_log"] = str(Path(replay_from) / f"session_seed{s - 100}" / "steps.jsonl")
-        summaries.append(run_session(cfg_s, s, d, learners=[mind]))
+        summ = run_session(cfg_s, s, d, learners=[mind])
+        summaries.append(summ)
+        rows.append({"run_dir": str(d) if d else None, "seed": s, "backend": summ.get("caregiver_backend"),
+                     "model": summ.get("caregiver_model"), "turns": steps,
+                     "nursery_file": nursery_file, "bindings_after": int(mind.words.n_events)})
     world = Nursery(ncfg, np.random.default_rng(0))  # same codes (code_seed); used for the test only
     return {"sessions": sessions, "steps": steps, "code_seed": code_seed,
             "gate_log": dict(mind.words.gate_log), "bindings": mind.words.n_events,
@@ -105,4 +115,5 @@ def run_stageB(sessions: int, steps: int, code_seed: int = 7, nursery_over: dict
             "purity": meaning_purity(mind, world),
             "grounded_shape": decode_grounded(mind, world, "shape"),
             "grounded_colour": decode_grounded(mind, world, "colour"),
-            "nursery": [{k: s[k] for k in ("joint_attention_rate", "gate_candidates")} for s in summaries]}
+            "nursery": [{k: s[k] for k in ("joint_attention_rate", "gate_candidates")} for s in summaries],
+            "session_rows": rows, "mind": mind, "world": world}

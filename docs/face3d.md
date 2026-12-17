@@ -21,6 +21,22 @@ On a new checkout, install the project's existing dependencies once with
 WebGL 2 and access to jsDelivr for Three.js 0.170.0 and its matching controls and geometry modules.
 It may require a click before allowing audio.
 
+### Start from CHARITH's trained brain
+
+The brain CHARITH grew in Stage B test 5 run B (live qwen3:14b caregiver, mixed-colours nursery,
+seeds 51-54, 600 turns, 129 gated word bindings) is saved in `checkpoints/minds/t5_B.pkl`. It was
+raised in the mixed-colours room, so start the face in that room:
+
+```powershell
+python scripts/face_run.py --from-mind checkpoints/minds/t5_B.pkl --nursery-config configs/nursery/mixed_colours.yaml
+```
+
+The checkpoint is only read. Your play continues in the face's own `runs/face/mind.pkl`, which
+lists every session it lived through (the four Stage B sessions, then yours). Next time, run
+`python scripts/face_run.py --nursery-config configs/nursery/mixed_colours.yaml` to carry on
+where you stopped. See [face3d_integration.md](face3d_integration.md) for what in the face is
+learned and what is built in.
+
 ## Play
 
 1. **Look** by clicking a toy or choosing it from the list. The selection persists. Click CHARITH
@@ -98,10 +114,13 @@ unless you explicitly pass `--host`. It has no authentication. Keep it on loopba
   Read a session with `python scripts/nursery_report.py runs/face/<timestamp>`, substituting the
   actual folder name. Logs include typed text and microphone transcripts.
 * With learning on, the two learners share one mind. The script loads `runs/face/mind.pkl` if
-  present and replaces it atomically every 100 turns and at normal shutdown. Only load trusted
+  present and replaces it atomically every 100 turns and at shutdown. The format is the shared
+  brain checkpoint (`charith.baby.language.checkpoint`), with a readable `mind.pkl.json` beside it. Only load trusted
   local pickle files. A different `code_seed` is rejected. Use separate `mind_file` paths for
   independent experiments or rooms with different feature sets.
-* **--fresh-mind** skips loading and will replace the configured checkpoint on save.
+* **--fresh-mind** starts a new brain. An existing `mind_file` is first renamed to
+  `mind.before_<timestamp>.pkl`, never overwritten; **--from-mind** does the same.
+* Closing the PowerShell window (SIGBREAK) or a kill (SIGTERM) stops and saves like Ctrl+C.
   **--no-learn** leaves the file alone and disables the learner readouts.
 
 ## Boundaries

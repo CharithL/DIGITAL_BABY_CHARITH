@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 import _bootstrap  # noqa: F401
-from charith.baby.language.checkpoint import mind_stats, rebuild_mind_from_logs, save_mind
+from charith.baby.language.checkpoint import mind_stats, new_mind, rebuild_mind_from_logs, save_mind
 from charith.baby.language.stageb import comprehension_test, decode_grounded, meaning_purity
 from charith.baby.nursery.session import git_state
 from charith.baby.nursery.world import Nursery
@@ -45,12 +45,16 @@ def main(argv=None) -> dict:
     ap.add_argument("runs", nargs="+")
     ap.add_argument("--out", required=True, type=Path, help="new checkpoint file (.pkl)")
     ap.add_argument("--note", default="")
+    ap.add_argument("--stageA-set", default=None, help='JSON Stage A overrides the run used, e.g. {"flags": {"known_words_whole": true}}')
+    ap.add_argument("--stageB-set", default=None, help="JSON Stage B overrides the run used")
     a = ap.parse_args(argv)
     if a.out.exists():
         raise SystemExit(f"{a.out} exists; checkpoints are never overwritten")
     dirs = session_dirs(a.runs)
     print(f"replaying {len(dirs)} sessions:", *[str(d) for d in dirs], sep="\n  ")
-    mind, rep = rebuild_mind_from_logs(dirs)
+    mind = new_mind(json.loads(a.stageA_set) if a.stageA_set else None,
+                    json.loads(a.stageB_set) if a.stageB_set else None)
+    mind, rep = rebuild_mind_from_logs(dirs, mind)
     for r in rep["sessions"]:
         print(f"  seed {r['seed']}: {r['turns']} turns, matched={r['matched']}"
               + (f" (first mismatch turn {r['first_mismatch_turn']})" if not r["matched"] else "")

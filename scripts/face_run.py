@@ -93,6 +93,13 @@ def main(argv: list[str] | None = None) -> None:
         finally:
             session.finish(success=not errors)
 
+    # Closing the window or a kill must not lose what CHARITH learned since the last checkpoint:
+    # SIGTERM (and SIGBREAK on Windows) stop the session the same way Ctrl+C does.
+    import signal
+    for sig in ("SIGTERM", "SIGBREAK"):
+        if hasattr(signal, sig):
+            signal.signal(getattr(signal, sig), lambda *_: session.control({"kind": "stop"}))
+
     with FaceServer((face["host"], face["port"]), session) as server:
         host = "localhost" if face["host"] == "127.0.0.1" else face["host"]
         print(f"Open http://{host}:{server.server_port} in Chrome or Edge", flush=True)

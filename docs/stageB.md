@@ -59,9 +59,28 @@ Stage A over-splits.
 * All of this uses the scripted caregiver, and live qwen3:14b runs are still to come.
 * None of these numbers were declared in advance. They are a first look, not a test.
 
+## Mixed-colour nursery (`configs/nursery/mixed_colours.yaml`)
+
+Shape and colour vary independently here: red and blue balls, red and yellow cups, green and
+blue blocks, a yellow duck and a brown box. The run used the scripted caregiver, support 0.3, and
+4 × 300 turns. It was exploratory and not declared in advance.
+
+* **Object words track shape, not colour.** "ball" is a sphere in 96% of its bindings but red in
+  only 75%. "duck", "box" and "cup" are 100% shape. The fragments of "block" ("blo", "ck") are a
+  cube 98% of the time but blue only 62%.
+* **Colour words barely form.** Only "red" was bound 3 or more times (100% red). The others
+  appear only as fragments ("ow" for yellow, "blu"), because Stage A rarely cuts a colour word off
+  the noun after it.
+* Comprehension: shape 5/5, colour 4/5 (chance 1/5).
+
+These are first signs that object words attach to shape. That is not yet the shape bias, which
+is about generalising a *new* word to a *new* object of the same shape. That test needs novel
+objects, and comes next.
+
 ## Running it
 
 ```bash
 python scripts/stageB_run.py --sessions 4 --steps 300 --support 0.3 --ablations --replay-control
+python scripts/stageB_run.py --sessions 4 --steps 300 --support 0.3 --nursery-config configs/nursery/mixed_colours.yaml
 python scripts/stageB_run.py --caregiver ollama --model qwen3:14b --sessions 4 --steps 100 --first-seed 31
 ```

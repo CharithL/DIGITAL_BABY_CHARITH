@@ -81,10 +81,11 @@ def decode_grounded(mind: InfantMind, world: Nursery, kind: str = "shape", top: 
 
 def run_stageB(sessions: int, steps: int, code_seed: int = 7, nursery_over: dict | None = None,
                b_over: dict | None = None, a_over: dict | None = None, out: Path | None = None,
-               first_seed: int = 1, replay_from: Path | None = None) -> dict:
+               first_seed: int = 1, replay_from: Path | None = None,
+               nursery_file: str | None = None) -> dict:
     """``replay_from``: a folder of an earlier run_stageB (``out``); each session then replays the
     caregiver of the same-numbered session there, blind to this CHARITH (the replay control)."""
-    ncfg = nursery_config(overrides={"steps": steps, "world": {"code_seed": code_seed},
+    ncfg = nursery_config(nursery_file, overrides={"steps": steps, "world": {"code_seed": code_seed},
                                      **(nursery_over or {})})
     seq = SequenceLearner(stageA_config(overrides=a_over))
     mind = InfantMind(seq, WordLearner(stageB_config(b_over), seq))

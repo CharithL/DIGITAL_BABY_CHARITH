@@ -43,6 +43,7 @@ def main(argv=None) -> dict:
     ap.add_argument("--ablations", action="store_true", help="rerun with each gate flag off (scripted only)")
     ap.add_argument("--replay-control", action="store_true",
                     help="raise a second CHARITH on replays of the first one's caregiver")
+    ap.add_argument("--nursery-config", default=None, help="e.g. configs/nursery/mixed_colours.yaml")
     ap.add_argument("--out", default="runs/stageB/latest")
     a = ap.parse_args(argv)
     out = Path(a.out)
@@ -52,7 +53,7 @@ def main(argv=None) -> dict:
     if a.support is not None:
         nov["caregiver"]["support"] = a.support
     kw = dict(sessions=a.sessions, steps=a.steps, code_seed=a.code_seed, nursery_over=nov,
-              first_seed=a.first_seed)
+              first_seed=a.first_seed, nursery_file=a.nursery_config)
     res = {"args": vars(a), **git_state(), "full": run_stageB(**kw, out=out / "live")}
     print("full:", json.dumps(brief(res["full"])))
     print("gate log:", res["full"]["gate_log"])

@@ -117,6 +117,6 @@ def test_syllable_units_run_and_report_ceiling(corpus):
 
 
 def test_ablation_known_words_whole(corpus, full):
-    # Keeping known words whole removes cuts inside them: precision rises on scripted speech.
-    on = run(corpus, known_words_whole=True)["overall"]
-    assert on["boundary_precision"] > full["overall"]["boundary_precision"] + 0.03
+    # On since test 5. Turning it off brings back cuts inside known words: precision falls.
+    off = run(corpus, known_words_whole=False)["overall"]
+    assert off["boundary_precision"] < full["overall"]["boundary_precision"] - 0.03

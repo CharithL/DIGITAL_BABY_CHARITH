@@ -84,8 +84,9 @@ def test_bare_words_with_whole_known_words_ground_colour_words():
     # them alone AND Stage A keeps a known word whole. Either one alone gives none.
     kw = dict(sessions=4, steps=150, first_seed=51, nursery_file="configs/nursery/mixed_colours.yaml")
     bare = {**LOW_SUPPORT, "flags": {"caregiver_bare_words": True}}
-    whole = {"flags": {"known_words_whole": True}}
+    no_bare = {**LOW_SUPPORT, "flags": {"caregiver_bare_words": False}}
+    whole, split = {"flags": {"known_words_whole": True}}, {"flags": {"known_words_whole": False}}
     both = run_stageB(**kw, nursery_over=bare, a_over=whole)["purity"]["colour"]
     assert both["words_known"] >= 2 and both["mean_p_true"] > 0.8
-    assert run_stageB(**kw, nursery_over=bare)["purity"]["colour"]["words_known"] == 0
-    assert run_stageB(**kw, nursery_over=LOW_SUPPORT, a_over=whole)["purity"]["colour"]["words_known"] == 0
+    assert run_stageB(**kw, nursery_over=bare, a_over=split)["purity"]["colour"]["words_known"] == 0
+    assert run_stageB(**kw, nursery_over=no_bare, a_over=whole)["purity"]["colour"]["words_known"] == 0

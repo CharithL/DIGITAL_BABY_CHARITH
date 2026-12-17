@@ -134,7 +134,8 @@ def test_bare_word_turns_reach_the_prompt():
     from charith.baby.nursery.caregiver import CaregiverView
     v = CaregiverView(t=1, scene=[], baby_looking_at=None, baby_did=None, baby_action=None,
                       baby_said=None, events=[], history=[], support=1.0)
-    off = OllamaCaregiver(load_config(), np.random.default_rng(0), seed=3)
+    off = OllamaCaregiver(load_config(overrides={"flags": {"caregiver_bare_words": False}}),
+                          np.random.default_rng(0), seed=3)
     on = OllamaCaregiver(load_config(overrides={"flags": {"caregiver_bare_words": True},
                                                 "caregiver": {"bare_word_rate": 0.15}}),
                          np.random.default_rng(0), seed=3)

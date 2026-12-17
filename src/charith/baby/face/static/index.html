@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>CHARITH · Nursery</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+  </script>
+</head>
+<body>
+  <header>
+    <svg class="logo" viewBox="0 0 48 46" aria-hidden="true">
+      <g fill="none" stroke="#ec774b" stroke-width="4" stroke-linecap="round">
+        <path d="M24 3v4M10 8l3 3M38 8l-3 3M3 20l4 1M45 20l-4 1"/>
+      </g>
+      <circle cx="24" cy="27" r="15.5" fill="#ffab4d"/>
+      <g fill="#4b3530"><circle cx="18.8" cy="25" r="1.7"/><circle cx="29.2" cy="25" r="1.7"/></g>
+      <path d="M20 31q4 4 8 0" stroke="#4b3530" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+    </svg>
+    <h1>CHARITH</h1><span class="subtitle">Nursery</span>
+    <div class="status" role="status"><span id="status">Connecting</span><span id="turn">Turn —</span></div>
+    <div class="session">
+      <button id="sound" title="Toggle sound" aria-label="Toggle sound"><i data-icon="sound"></i></button>
+      <button id="pause" disabled><i data-icon="pause"></i><span>Pause</span></button>
+      <button id="stop" disabled><i data-icon="stop"></i>Stop and save</button>
+    </div>
+  </header>
+  <main>
+    <section class="play" aria-label="Play with CHARITH">
+      <div id="scene">
+        <canvas id="view" aria-label="3D nursery. Click a toy or CHARITH to look, drag to orbit."></canvas>
+        <div id="focus"><i data-icon="eye"></i><span>Waiting for gaze</span></div>
+        <div class="camera">
+          <button id="reset" title="Reset view" aria-label="Reset view"><i data-icon="reset"></i></button>
+          <button id="expand" title="Full screen" aria-label="Full screen"><i data-icon="expand"></i></button>
+        </div>
+        <div id="babble" class="bubble" hidden></div>
+        <div id="speech" class="bubble" hidden></div>
+        <div id="message" role="alert" hidden></div>
+        <div id="loading">Opening the nursery…</div>
+      </div>
+      <div class="controls">
+        <form id="speak">
+          <div class="entry">
+            <i data-icon="talk"></i>
+            <input id="text" aria-label="Say something to CHARITH" placeholder="Say something to CHARITH…" maxlength="500" autocomplete="off" disabled>
+            <button id="mic" type="button" hidden aria-label="Start microphone" title="Start microphone"><i data-icon="mic"></i><span hidden>Listening</span></button>
+          </div>
+          <button id="say" disabled><i data-icon="send"></i>Say</button>
+        </form>
+        <div class="actions">
+          <label class="selection"><i data-icon="cursor"></i><select id="selected" aria-label="Caregiver looks at" disabled><option>CHARITH</option></select><i data-icon="down"></i></label>
+          <div id="hands">
+            <button data-action="point" disabled><i data-icon="point"></i>Point</button>
+            <button data-action="show" disabled><i data-icon="eye"></i>Show</button>
+            <button data-action="give" disabled><i data-icon="give"></i>Give</button>
+            <button data-action="put_in" data-shape="cylinder" disabled><i data-icon="cup"></i>Put in cup</button>
+            <button data-action="put_in" data-shape="box" disabled><i data-icon="box"></i>Put in box</button>
+            <button data-action="put_on" disabled><i data-icon="stack"></i>Put on…</button>
+          </div>
+        </div>
+        <small id="hint">Click a toy to select it, or click CHARITH to look back.</small>
+      </div>
+    </section>
+
+    <aside aria-label="Turn readouts">
+      <h2><i data-icon="mind"></i>CHARITH’s mind</h2>
+      <section class="attention">
+        <h3>Attention</h3>
+        <div id="bars"></div>
+      </section>
+      <section class="language">
+        <h3>CHARITH heard</h3>
+        <div id="heard" class="stream"></div>
+        <h3>CHARITH’s cuts</h3>
+        <div id="cuts" class="stream"></div>
+      </section>
+      <section id="gate">
+        <div class="row"><h3>Attention gate</h3><span id="bindings">0 bindings</span></div>
+        <div id="binding" hidden></div>
+        <details>
+          <summary><span id="passed">0 passed</span><span id="blocked">0 blocked</span><i data-icon="down"></i></summary>
+          <div id="tally"></div>
+        </details>
+      </section>
+      <section class="words">
+        <div class="row"><h3>Grounded words</h3>
+          <select id="kind" aria-label="Show meanings by"><option value="shape">Shape</option><option value="colour">Colour</option></select>
+        </div>
+        <table hidden>
+          <thead><tr><th>Word</th><th id="feature">Shape</th><th title="Probability">p</th><th title="Binding count">n</th></tr></thead>
+          <tbody id="words"></tbody>
+        </table>
+        <div id="empty">
+          <svg viewBox="0 0 100 65" width="86" aria-hidden="true">
+            <ellipse cx="49" cy="58" rx="39" ry="4" fill="#efe9df"/>
+            <g transform="rotate(-9,35,42)">
+              <rect x="16" y="25" width="32" height="32" rx="6" fill="#d0e6dd"/>
+              <rect x="13" y="22" width="31" height="32" rx="6" fill="#8fc5b7"/>
+              <path d="M21 46l7-16 7 16m-11-5h9" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </g>
+            <g transform="rotate(8,62,41)">
+              <rect x="49" y="26" width="32" height="32" rx="6" fill="#f5b893"/>
+              <rect x="46" y="24" width="31" height="32" rx="6" fill="#ffcf8b"/>
+              <path d="M57 32v15h6c7 0 7-8 0-8h-6 6c6 0 6-7 0-7z" stroke="white" stroke-width="3.5" fill="none" stroke-linejoin="round"/>
+            </g>
+            <path d="M45 6l2.7 6 6 2.5-6 2.4-2.7 6-2.5-6-6-2.4 6-2.5zM85 13l1.8 4.2 4.2 1.8-4.2 1.8L85 25l-1.8-4.2L79 19l4.2-1.8z" fill="#f6bc57"/>
+          </svg>
+          <span>No grounded words yet</span>
+        </div>
+      </section>
+    </aside>
+  </main>
+  <script type="module" src="/static/face.js"></script>
+  <script>
+    window.addEventListener("error", e => {
+      if (e.target.tagName === "SCRIPT" || e.message?.includes("WebGL")) {
+        document.getElementById("loading").textContent = "The 3D view needs WebGL 2 and access to cdn.jsdelivr.net. Check both and reload.";
+      }
+    }, true);
+  </script>
+</body>
+</html>

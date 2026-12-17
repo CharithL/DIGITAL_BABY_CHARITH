@@ -1,0 +1,126 @@
+{
+ "format": "charith-mind",
+ "version": 2,
+ "code_seed": 7,
+ "git_commit": "1b4ac59c4effa42f464965022bbf9686cf5df4f3",
+ "saved_at": "2026-12-17T16:23:08+00:00",
+ "note": "Stage B test 5 run B: live qwen3:14b, mixed colours, seeds 51-54, 33c7cb4",
+ "parent": null,
+ "sessions": [
+  {
+   "run": "/mnt/user-data/uploads/neuro/_nursery_run/runs/stageB/t5_B/live/session_seed51",
+   "seed": 51,
+   "turns": 150,
+   "logged_commit": "33c7cb450af74a358c2cd705f977ae41e74aac95",
+   "logged_backend": "ollama",
+   "logged_model": "qwen3:14b",
+   "config_digest": "74e98528b3d5",
+   "code_seed": 7,
+   "matched": true,
+   "first_mismatch_turn": null,
+   "bindings_after": 25
+  },
+  {
+   "run": "/mnt/user-data/uploads/neuro/_nursery_run/runs/stageB/t5_B/live/session_seed52",
+   "seed": 52,
+   "turns": 150,
+   "logged_commit": "33c7cb450af74a358c2cd705f977ae41e74aac95",
+   "logged_backend": "ollama",
+   "logged_model": "qwen3:14b",
+   "config_digest": "74e98528b3d5",
+   "code_seed": 7,
+   "matched": true,
+   "first_mismatch_turn": null,
+   "bindings_after": 58
+  },
+  {
+   "run": "/mnt/user-data/uploads/neuro/_nursery_run/runs/stageB/t5_B/live/session_seed53",
+   "seed": 53,
+   "turns": 150,
+   "logged_commit": "33c7cb450af74a358c2cd705f977ae41e74aac95",
+   "logged_backend": "ollama",
+   "logged_model": "qwen3:14b",
+   "config_digest": "74e98528b3d5",
+   "code_seed": 7,
+   "matched": true,
+   "first_mismatch_turn": null,
+   "bindings_after": 100
+  },
+  {
+   "run": "/mnt/user-data/uploads/neuro/_nursery_run/runs/stageB/t5_B/live/session_seed54",
+   "seed": 54,
+   "turns": 150,
+   "logged_commit": "33c7cb450af74a358c2cd705f977ae41e74aac95",
+   "logged_backend": "ollama",
+   "logged_model": "qwen3:14b",
+   "config_digest": "74e98528b3d5",
+   "code_seed": 7,
+   "matched": true,
+   "first_mismatch_turn": null,
+   "bindings_after": 129
+  }
+ ],
+ "perception": {
+  "shape_codes": {
+   "box": 2,
+   "cube": 0,
+   "cylinder": 4,
+   "duck": 1,
+   "sphere": 3
+  },
+  "colour_codes": {
+   "blue": 0,
+   "brown": 1,
+   "green": 4,
+   "red": 3,
+   "yellow": 2
+  }
+ },
+ "stageA_config": {
+  "flags": {
+   "cue_forward": true,
+   "cue_backward": false,
+   "utterance_edges": true,
+   "known_words": true,
+   "known_words_whole": true,
+   "fw_context_diversity": true
+  },
+  "params": {
+   "units": "letters",
+   "max_order": 3,
+   "min_count": 2,
+   "threshold": 0.0,
+   "require_agreement": true,
+   "known_min_count": 2,
+   "known_min_len": 2,
+   "known_max_len": 8
+  }
+ },
+ "stageB_config": {
+  "flags": {
+   "word_learning": true,
+   "gate": true,
+   "gate_dominance": true,
+   "gate_joint": true,
+   "gate_contingent": true
+  },
+  "params": {
+   "min_dominance": 0.5,
+   "min_bindings": 3,
+   "min_lift": 1.5
+  }
+ },
+ "stats": {
+  "bindings": 129,
+  "words_bound": 77,
+  "utterances_heard": 596,
+  "units_heard": 5870,
+  "gate_log": {
+   "not_dominant": 306,
+   "passed": 129,
+   "no_object_attended": 148,
+   "not_joint": 10,
+   "caregiver_led": 3
+  }
+ }
+}

@@ -58,6 +58,27 @@ class CaregiverTurn:
 
 
 # ---------------------------------------------------------------------- scripted
+class BareWords:
+    """Flag ``caregiver_bare_words``: now and then the caregiver says one word on its own.
+
+    Parents often do this ("Blue!", "Ball."): in infant-directed speech about one utterance in ten
+    is a single word, and isolated words help infants find words in running speech. CHARITH's
+    Stage A learner can only use its ``known_words`` cue when a word is heard alone. The choice of
+    turn is made in code (with its own random stream, so switching the flag off reproduces earlier
+    runs exactly); the word itself is the caregiver's choice."""
+
+    def __init__(self, cfg: dict, seed: Any):
+        self.on = bool(cfg["flags"]["caregiver_bare_words"])
+        self.rate = float(cfg["caregiver"]["bare_word_rate"])
+        self.rng = np.random.default_rng(seed if isinstance(seed, np.random.SeedSequence) else [int(seed), 0xBA2E])
+
+    def now(self) -> bool:
+        return self.on and self.rng.random() < self.rate
+
+    def pick(self, items: list[str]) -> str:
+        return items[int(self.rng.integers(len(items)))]
+
+
 class ScriptedCaregiver:
     name = "scripted"
 
@@ -66,6 +87,7 @@ class ScriptedCaregiver:
         self.actions_on = cfg["flags"]["caregiver_actions"]
         self.rng = rng
         self.focus: str | None = None
+        self.bare = BareWords(cfg, rng.bit_generator.seed_seq.spawn(1)[0])  # draws nothing from rng
 
     def _pick(self, items: list[str]) -> str:
         return items[int(self.rng.integers(len(items)))]
@@ -88,6 +110,9 @@ class ScriptedCaregiver:
         utt = None
         if self.rng.random() < self.c["p_speak"]:
             utt = self._say(v, objs)
+            f = objs.get(self.focus) if self.focus else None
+            if f is not None and self.bare.now():
+                utt = self.bare.pick([f["name"], f["colour"]]) + "!"
         action = None
         if self.actions_on and self.focus and self.rng.random() < self.c["p_act"]:
             action = self._act(v, objs)
@@ -172,6 +197,9 @@ Scaffolding level: {support:.2f} (1 = follow the baby's attention closely; lower
 
 Reply with JSON only, matching the schema: attending_to is an object id, or "baby" when you are \
 looking at the baby's face."""
+
+BARE_WORD_LINE = ("This turn, say just ONE word on its own: the colour or the name of the toy you "
+                  "and the baby are looking at, like \"Blue!\" or \"Ball.\"")
 
 RESPONSE_SCHEMA = {
     "type": "object",
@@ -274,6 +302,8 @@ class OllamaCaregiver:
         self.seed = seed
         self.rng = rng
         self.recent_actions: list[tuple[int, str, str | None]] = []
+        self.bare = BareWords(cfg, seed)
+        self.bare_turn = False
         self.system = SYSTEM_PROMPT.format(max_words=self.c["max_words"], support=self.c["support"])
         if not self.actions_on:
             self.system += "\nToday you only talk: always use action type none."
@@ -298,10 +328,13 @@ class OllamaCaregiver:
         return act, None
 
     def request_body(self, v: CaregiverView) -> dict:
+        user = build_user_message(v)
+        if self.bare_turn:
+            user = user.replace("Your turn. JSON only.", BARE_WORD_LINE + "\nYour turn. JSON only.")
         body = {
             "model": self.o["model"],
             "messages": [{"role": "system", "content": self.system},
-                         {"role": "user", "content": build_user_message(v)}],
+                         {"role": "user", "content": user}],
             "stream": False,
             "format": RESPONSE_SCHEMA,
             "options": {"temperature": self.o["temperature"], "seed": self.seed + v.t,
@@ -319,6 +352,7 @@ class OllamaCaregiver:
             return json.loads(resp.read().decode())
 
     def turn(self, v: CaregiverView) -> CaregiverTurn:
+        self.bare_turn = self.bare.now()
         body = self.request_body(v)
         ids = {o["id"] for o in v.scene}
         err, raw, meta = None, None, {}
@@ -331,6 +365,8 @@ class OllamaCaregiver:
                 continue
             raw = (resp.get("message") or {}).get("content", "")
             meta = {k: resp.get(k) for k in ("model", "eval_count", "prompt_eval_count", "total_duration")}
+            if self.bare_turn:
+                meta["bare_word_asked"] = True
             att, utt, act, err = parse_reply(raw, ids, int(self.c["max_words"]))
             if err is None or att is not None or utt is not None:
                 if not self.actions_on:

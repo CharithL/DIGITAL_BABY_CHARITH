@@ -1,5 +1,7 @@
 # CHARITH digital baby: Stage 0, the womb
 
+> **17 Dec 2026: the "blank at birth" nursery path is closed.** See [docs/PATHWAY_CLOSED_blank_at_birth.md](docs/PATHWAY_CLOSED_blank_at_birth.md).
+
 A simulated fetus in a womb. It has a flat body with four two-joint limbs, 48 touch receptors and 16
 proprioceptive channels, and it moves on its own: twitches in active sleep and slower general
 movements. The womb around it tightens with age and moves with breathing, the mother's walking and
@@ -34,6 +36,8 @@ stream from statistics alone (no word list, no embeddings). See [`docs/stageA.md
 **Stage B, first version (2026-12-17).** First words bound to shapes only through the attention
 gate (dominance, joint attention, contingency), judged from CHARITH's own percepts. See
 [`docs/stageB.md`](docs/stageB.md).
+
+[Play with CHARITH in the 3D nursery](docs/face3d.md) with `python scripts/face_run.py`.
 
 ---
 

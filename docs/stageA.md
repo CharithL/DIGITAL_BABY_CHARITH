@@ -175,6 +175,23 @@ On this fresh speech, letters again did best with the backward cue off (0.673 ag
 makes three LLM corpora out of three, but it was not declared, and it hurt on the scripted corpus
 (0.55).
 
+## Declared before test 3: drop the backward cue (2026-12-17, Charith chose this route)
+
+Written and committed before the run. The lead came from undeclared ablations on seeds 1 to 15,
+so the test uses speech none of those runs saw.
+
+* **Change:** `flags.cue_backward` becomes `false`, with `units: letters` and every other
+  setting at its default. With one cue left, `require_agreement` has no effect.
+* **Held-out speech:** new qwen3:14b nursery sessions, seeds 16 to 20, 100 turns each, at main
+  79dbeb8. They have not been run before.
+* **Decision rule:** adopt the change if boundary F1 on that speech is at least 0.03 higher than
+  with the current defaults. Otherwise keep the backward cue.
+* **Scripted corpus:** reported, but not a veto. Charith chose LLM speech as the bar, because the
+  scripted parent's templated speech is artificial. Its last result was 0.667 with the backward
+  cue and 0.55 without.
+* **Also reported:** token F1, precision and recall, the curve, the ablations, and function-word
+  P@10.
+
 ## Running it
 
 ```bash

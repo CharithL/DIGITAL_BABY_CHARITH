@@ -1,0 +1,352 @@
+{
+ "args": {
+  "sessions": 4,
+  "steps": 150,
+  "first_seed": 51,
+  "code_seed": 7,
+  "caregiver": "ollama",
+  "model": "qwen3:14b",
+  "support": null,
+  "ablations": false,
+  "replay_control": false,
+  "bare_words": true,
+  "stageA_set": "{\"known_words_whole\": true}",
+  "nursery_config": "configs/nursery/mixed_colours.yaml",
+  "out": "runs/stageB/t5_B"
+ },
+ "git_commit": "33c7cb450af74a358c2cd705f977ae41e74aac95",
+ "git_dirty": false,
+ "full": {
+  "sessions": 4,
+  "steps": 150,
+  "code_seed": 7,
+  "gate_log": {
+   "not_dominant": 306,
+   "passed": 129,
+   "no_object_attended": 148,
+   "not_joint": 10,
+   "caregiver_led": 3
+  },
+  "bindings": 129,
+  "comprehension": {
+   "shape": {
+    "correct": 5,
+    "items": 5,
+    "chance": 0.2,
+    "by_word": {
+     "ball": true,
+     "cup": true,
+     "duck": true,
+     "block": true,
+     "box": true
+    }
+   },
+   "colour": {
+    "correct": 4,
+    "items": 5,
+    "chance": 0.2,
+    "by_word": {
+     "red": true,
+     "blue": true,
+     "yellow": true,
+     "green": true,
+     "brown": false
+    }
+   }
+  },
+  "purity": {
+   "shape": {
+    "mean_p_true": 1.0,
+    "words_known": 5,
+    "words": 5,
+    "by_word": {
+     "ball": {
+      "p_true": 1.0,
+      "n": 6
+     },
+     "cup": {
+      "p_true": 1.0,
+      "n": 30
+     },
+     "duck": {
+      "p_true": 1.0,
+      "n": 24
+     },
+     "block": {
+      "p_true": 1.0,
+      "n": 24
+     },
+     "box": {
+      "p_true": 1.0,
+      "n": 8
+     }
+    }
+   },
+   "colour": {
+    "mean_p_true": 1.0,
+    "words_known": 2,
+    "words": 5,
+    "by_word": {
+     "red": {
+      "p_true": 1.0,
+      "n": 3
+     },
+     "blue": {
+      "p_true": 1.0,
+      "n": 7
+     },
+     "yellow": {
+      "p_true": 0.0,
+      "n": 0
+     },
+     "green": {
+      "p_true": 0.0,
+      "n": 0
+     },
+     "brown": {
+      "p_true": 0.0,
+      "n": 0
+     }
+    }
+   }
+  },
+  "grounded_shape": [
+   {
+    "word": "box",
+    "code": 2,
+    "p": 1.0,
+    "lift": 14.333,
+    "n": 8,
+    "score": 31.493,
+    "means": "box"
+   },
+   {
+    "word": "wha",
+    "code": 2,
+    "p": 0.714,
+    "lift": 10.238,
+    "n": 7,
+    "score": 15.201,
+    "means": "box"
+   },
+   {
+    "word": "duck",
+    "code": 1,
+    "p": 1.0,
+    "lift": 4.607,
+    "n": 24,
+    "score": 14.829,
+    "means": "duck"
+   },
+   {
+    "word": "block",
+    "code": 0,
+    "p": 1.0,
+    "lift": 3.909,
+    "n": 24,
+    "score": 12.583,
+    "means": "cube"
+   },
+   {
+    "word": "redball",
+    "code": 3,
+    "p": 1.0,
+    "lift": 6.143,
+    "n": 6,
+    "score": 11.954,
+    "means": "sphere"
+   },
+   {
+    "word": "ball",
+    "code": 3,
+    "p": 1.0,
+    "lift": 6.143,
+    "n": 6,
+    "score": 11.954,
+    "means": "sphere"
+   },
+   {
+    "word": "cup",
+    "code": 4,
+    "p": 1.0,
+    "lift": 3.395,
+    "n": 30,
+    "score": 11.658,
+    "means": "cylinder"
+   },
+   {
+    "word": "blueball",
+    "code": 3,
+    "p": 1.0,
+    "lift": 6.143,
+    "n": 5,
+    "score": 11.007,
+    "means": "sphere"
+   },
+   {
+    "word": "t's",
+    "code": 2,
+    "p": 0.5,
+    "lift": 7.167,
+    "n": 10,
+    "score": 8.593,
+    "means": "box"
+   },
+   {
+    "word": "en",
+    "code": 0,
+    "p": 1.0,
+    "lift": 3.909,
+    "n": 8,
+    "score": 8.589,
+    "means": "cube"
+   },
+   {
+    "word": "gre",
+    "code": 0,
+    "p": 1.0,
+    "lift": 3.909,
+    "n": 8,
+    "score": 8.589,
+    "means": "cube"
+   },
+   {
+    "word": "w",
+    "code": 1,
+    "p": 1.0,
+    "lift": 4.607,
+    "n": 3,
+    "score": 6.387,
+    "means": "duck"
+   }
+  ],
+  "grounded_colour": [
+   {
+    "word": "box",
+    "code": 1,
+    "p": 1.0,
+    "lift": 14.333,
+    "n": 8,
+    "score": 31.493,
+    "means": "brown"
+   },
+   {
+    "word": "wha",
+    "code": 1,
+    "p": 0.714,
+    "lift": 10.238,
+    "n": 7,
+    "score": 15.201,
+    "means": "brown"
+   },
+   {
+    "word": "blue",
+    "code": 0,
+    "p": 1.0,
+    "lift": 6.45,
+    "n": 7,
+    "score": 13.412,
+    "means": "blue"
+   },
+   {
+    "word": "en",
+    "code": 4,
+    "p": 1.0,
+    "lift": 5.864,
+    "n": 8,
+    "score": 12.885,
+    "means": "green"
+   },
+   {
+    "word": "gre",
+    "code": 4,
+    "p": 1.0,
+    "lift": 5.864,
+    "n": 8,
+    "score": 12.885,
+    "means": "green"
+   },
+   {
+    "word": "blueball",
+    "code": 0,
+    "p": 1.0,
+    "lift": 6.45,
+    "n": 5,
+    "score": 11.557,
+    "means": "blue"
+   },
+   {
+    "word": "redball",
+    "code": 3,
+    "p": 1.0,
+    "lift": 4.962,
+    "n": 6,
+    "score": 9.656,
+    "means": "red"
+   },
+   {
+    "word": "t's",
+    "code": 1,
+    "p": 0.5,
+    "lift": 7.167,
+    "n": 10,
+    "score": 8.593,
+    "means": "brown"
+   },
+   {
+    "word": "duck",
+    "code": 2,
+    "p": 1.0,
+    "lift": 2.481,
+    "n": 24,
+    "score": 7.986,
+    "means": "yellow"
+   },
+   {
+    "word": "redcup",
+    "code": 3,
+    "p": 1.0,
+    "lift": 4.962,
+    "n": 4,
+    "score": 7.986,
+    "means": "red"
+   },
+   {
+    "word": "block",
+    "code": 4,
+    "p": 0.625,
+    "lift": 3.665,
+    "n": 24,
+    "score": 7.373,
+    "means": "green"
+   },
+   {
+    "word": "red",
+    "code": 3,
+    "p": 1.0,
+    "lift": 4.962,
+    "n": 3,
+    "score": 6.879,
+    "means": "red"
+   }
+  ],
+  "nursery": [
+   {
+    "joint_attention_rate": 0.967,
+    "gate_candidates": 22
+   },
+   {
+    "joint_attention_rate": 0.947,
+    "gate_candidates": 30
+   },
+   {
+    "joint_attention_rate": 0.987,
+    "gate_candidates": 36
+   },
+   {
+    "joint_attention_rate": 0.953,
+    "gate_candidates": 30
+   }
+  ]
+ }
+}

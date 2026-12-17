@@ -1,0 +1,53 @@
+{
+ "turns": 100,
+ "caregiver_utterances": 100,
+ "mean_words_per_utterance": 3.08,
+ "caregiver_vocabulary": 35,
+ "top_words": {
+  "the": 62,
+  "look": 52,
+  "you": 26,
+  "block": 25,
+  "ball": 17,
+  "charith": 17,
+  "cup": 10,
+  "duck": 10,
+  "at": 10,
+  "box": 9,
+  "me": 8,
+  "smile": 8,
+  "see": 6,
+  "said": 6,
+  "hello": 6
+ },
+ "joint_attention_rate": 0.98,
+ "follow_in_label_rate": 0.72,
+ "responsive_rate": 0.263,
+ "contingent_rate": 0.77,
+ "gate_candidates": 23,
+ "infant_actions": 2,
+ "infant_vocalisations": 18,
+ "infant_gaze_share": {
+  "face": 0.21,
+  "ball": 0.2,
+  "block2": 0.18,
+  "duck": 0.11,
+  "cup": 0.1,
+  "block1": 0.1,
+  "box": 0.1
+ },
+ "gaze_on_moved_rate": 0.02,
+ "gaze_switch_rate": 0.485,
+ "mean_dominance": 0.408,
+ "effect_atoms": {
+  "POINT": 18,
+  "MOVE": 2
+ },
+ "caregiver_errors": 0,
+ "caregiver_action_errors": 0,
+ "mean_llm_latency_s": 2.79,
+ "seed": 14,
+ "config_digest": "19c59540c55d",
+ "caregiver_backend": "ollama",
+ "caregiver_model": "qwen3:14b"
+}

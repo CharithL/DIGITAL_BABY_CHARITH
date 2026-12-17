@@ -213,6 +213,19 @@ Undeclared leads for later tests: `utterance_edges` on now adds a little (0.685 
 scripted). `known_words` and `fw_context_diversity` still do almost nothing on LLM speech. The
 forward cue now carries everything (off: 0.03).
 
+## Declared before test 4: pauses in the counts (2026-12-17; Charith asked me to carry on unattended)
+
+Written and committed before the run.
+
+* **Change:** `flags.utterance_edges` becomes `true`, on top of the current defaults
+  (`cue_backward: false`, `units: letters`). Pauses then enter the counts as an edge symbol.
+* **Held-out speech:** new qwen3:14b nursery sessions, seeds 21 to 25, 100 turns each, at main
+  4a56f9c. They have not been run before.
+* **Decision rule:** adopt the change if boundary F1 on that speech is at least 0.03 higher than
+  with the current defaults. Otherwise keep it off. (The undeclared lead from seeds 16 to 20 was
+  only +0.008, so a pass is not expected.)
+* **Scripted corpus:** reported, not a veto.
+
 ## Running it
 
 ```bash

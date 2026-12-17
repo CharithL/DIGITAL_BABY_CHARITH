@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 
 import _bootstrap  # noqa: F401
+from charith.baby.language.checkpoint import check_perception, load_mind, perception_of, save_mind
 from charith.baby.language.stageb import run_stageB
 from charith.baby.nursery.session import git_state
 
@@ -43,30 +44,62 @@ def main(argv=None) -> dict:
     ap.add_argument("--ablations", action="store_true", help="rerun with each gate flag off (scripted only)")
     ap.add_argument("--replay-control", action="store_true",
                     help="raise a second CHARITH on replays of the first one's caregiver")
+    ap.add_argument("--bare-words", action="store_true",
+                    help="nursery flag caregiver_bare_words: the caregiver sometimes says one word alone")
+    ap.add_argument("--stageA-set", default=None, help='JSON flag overrides for Stage A, e.g. {"known_words_whole": true}')
     ap.add_argument("--nursery-config", default=None, help="e.g. configs/nursery/mixed_colours.yaml")
+    ap.add_argument("--from-mind", default=None,
+                    help="keep raising a saved CHARITH (a mind.pkl checkpoint) instead of a new one")
+    ap.add_argument("--note", default="", help="a line saved with the checkpoint")
     ap.add_argument("--out", default="runs/stageB/latest")
     a = ap.parse_args(argv)
     out = Path(a.out)
     nov: dict = {"caregiver": {"backend": a.caregiver}}
     if a.model:
         nov["caregiver"]["ollama"] = {"model": a.model}
+    if a.bare_words:
+        nov["flags"] = {"caregiver_bare_words": True}
     if a.support is not None:
         nov["caregiver"]["support"] = a.support
     kw = dict(sessions=a.sessions, steps=a.steps, code_seed=a.code_seed, nursery_over=nov,
-              first_seed=a.first_seed, nursery_file=a.nursery_config)
-    res = {"args": vars(a), **git_state(), "full": run_stageB(**kw, out=out / "live")}
+              first_seed=a.first_seed, nursery_file=a.nursery_config,
+              a_over={"flags": json.loads(a.stageA_set)} if a.stageA_set else None)
+    gs = git_state()
+    parent, prior, start = None, [], None
+    if a.from_mind:
+        start, meta = load_mind(a.from_mind, code_seed=a.code_seed)
+        parent, prior = str(a.from_mind), meta["sessions"]
+        if a.stageA_set:
+            raise SystemExit("--stageA-set can't change a loaded mind's Stage A flags")
+
+    def keep(r: dict, where: Path, note: str) -> dict:
+        """Save the mind this run raised (never overwriting) and drop objects from the result."""
+        mind, world = r.pop("mind"), r.pop("world")
+        if start is not None:
+            check_perception(meta, world)
+        m = save_mind(where / "mind.pkl", mind, code_seed=a.code_seed, git_commit=gs.get("git_commit"),
+                      sessions=prior + r["session_rows"], note=note, parent=parent,
+                      perception=perception_of(world))
+        r["checkpoint"] = {"path": str(where / "mind.pkl"), "stats": m["stats"]}
+        return r
+
+    res = {"args": vars(a), **gs,
+           "full": keep(run_stageB(**kw, out=out / "live", mind=start), out / "live", a.note)}
     print("full:", json.dumps(brief(res["full"])))
     print("gate log:", res["full"]["gate_log"])
     print("grounded shape words:", [(g["word"], g["means"], g["p"], g["n"]) for g in res["full"]["grounded_shape"]])
     print("grounded colour words:", [(g["word"], g["means"], g["p"], g["n"]) for g in res["full"]["grounded_colour"]])
     if a.replay_control:
         kw_r = {**kw, "first_seed": a.first_seed + 100}
-        res["replay"] = run_stageB(**kw_r, out=out / "replay", replay_from=out / "live")
+        start_r = load_mind(a.from_mind, code_seed=a.code_seed)[0] if a.from_mind else None  # same start
+        res["replay"] = keep(run_stageB(**kw_r, out=out / "replay", replay_from=out / "live", mind=start_r),
+                             out / "replay", "replay control")
         print("replay control:", json.dumps(brief(res["replay"])))
     if a.ablations:
         res["ablations"] = {}
         for f in ABLATIONS:
             r = run_stageB(**kw, b_over={"flags": {f: False}})
+            r.pop("mind"), r.pop("world")
             res["ablations"][f] = r
             print(f"{f}=off:", json.dumps(brief(r)))
     out.mkdir(parents=True, exist_ok=True)

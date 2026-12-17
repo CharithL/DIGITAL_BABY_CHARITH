@@ -77,6 +77,28 @@ These are first signs that object words attach to shape. That is not yet the sha
 is about generalising a *new* word to a *new* object of the same shape. That test needs novel
 objects, and comes next.
 
+## First live run (qwen3:14b, 4 sessions × 150 turns, seeds 31 to 34, at 337fd63)
+
+Run on Charith's PC in the default nursery, with a replay control (the same speech replayed,
+not responding to CHARITH). Not declared in advance.
+
+| | Bindings | Shape purity | Shape words known | Colour words known | Comprehension shape | Comprehension colour |
+|---|---|---|---|---|---|---|
+| Live caregiver | 167 | 1.00 | 3 (ball, duck, box) | 0 | 5/5 | 3/5 |
+| Replay control | 73 | 1.00 | 3 | 0 | 5/5 | 3/5 |
+
+* **The gate works on LLM speech.** 167 of 596 attempts passed; the rest were blocked as not
+  dominant (293), no object attended (109), caregiver-led (15) and not joint (12).
+* **Live beats replay only in amount, not in quality.** The responsive caregiver fed the gate
+  2.3 times as many bindings, but meaning quality is the same, because shape saturates in this
+  world. The infant benchmark (a live caregiver gives better meanings than replay) is not shown yet.
+* **Segmentation limits the lexicon.** "cup" and "block" were never found as whole words, so
+  their meaning went to fragments: "cu"/"p" → cylinder (14 each), "blo"/"ck" → cube (58, 63).
+  Function-word fragments were also bound: "t's", "tha", "wha" → box, "lik" → cylinder.
+* **Colour cannot be told from shape here.** Each object has one colour, so the colour list is
+  the noun list again; no colour word was segmented or bound. Colour comprehension 3/5 comes
+  through the nouns. The mixed-colour nursery is needed for a live colour test.
+
 ## Running it
 
 ```bash

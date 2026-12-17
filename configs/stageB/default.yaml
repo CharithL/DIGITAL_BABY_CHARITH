@@ -1,0 +1,11 @@
+# Stage B word learner (language/words.py). Overrides may only change keys that exist.
+flags:
+  word_learning: true      # off: no word-thing bindings at all
+  gate: true               # off: bind every heard utterance to what CHARITH last looked at (ungated control)
+  gate_dominance: true     # the thing dominated CHARITH's attention
+  gate_joint: true         # the caregiver was visibly looking at it
+  gate_contingent: true    # the exchange followed CHARITH's lead (it acted on the thing, or attended first)
+params:
+  min_dominance: 0.5
+  min_bindings: 3          # a word needs this many gated bindings before it counts as grounded
+  min_lift: 1.5            # and its best feature must beat the base rate by this factor

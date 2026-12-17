@@ -1,0 +1,12 @@
+# A nursery where colour and shape vary independently, so colour words can be told apart from
+# shape words (and, later, the shape bias tested). Use with --nursery-config.
+world:
+  objects:
+    - {name: ball,   shape: sphere,   colour: red,    size: 1, movable: true,  container: false, at: [1, 1]}
+    - {name: ball,   shape: sphere,   colour: blue,   size: 1, movable: true,  container: false, at: [3, 2]}
+    - {name: cup,    shape: cylinder, colour: red,    size: 1, movable: true,  container: true,  at: [5, 1]}
+    - {name: cup,    shape: cylinder, colour: yellow, size: 1, movable: true,  container: true,  at: [2, 4]}
+    - {name: duck,   shape: duck,     colour: yellow, size: 1, movable: true,  container: false, at: [2, 3]}
+    - {name: block,  shape: cube,     colour: green,  size: 1, movable: true,  container: false, at: [4, 3]}
+    - {name: block,  shape: cube,     colour: blue,   size: 1, movable: true,  container: false, at: [5, 3]}
+    - {name: box,    shape: box,      colour: brown,  size: 3, movable: false, container: true,  at: [0, 4]}

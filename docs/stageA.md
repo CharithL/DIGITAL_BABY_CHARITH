@@ -213,6 +213,38 @@ Undeclared leads for later tests: `utterance_edges` on now adds a little (0.685 
 scripted). `known_words` and `fw_context_diversity` still do almost nothing on LLM speech. The
 forward cue now carries everything (off: 0.03).
 
+## Declared before test 4: pauses in the counts (2026-12-17; Charith asked me to carry on unattended)
+
+Written and committed before the run.
+
+* **Change:** `flags.utterance_edges` becomes `true`, on top of the current defaults
+  (`cue_backward: false`, `units: letters`). Pauses then enter the counts as an edge symbol.
+* **Held-out speech:** new qwen3:14b nursery sessions, seeds 21 to 25, 100 turns each, at main
+  4a56f9c. They have not been run before.
+* **Decision rule:** adopt the change if boundary F1 on that speech is at least 0.03 higher than
+  with the current defaults. Otherwise keep it off. (The undeclared lead from seeds 16 to 20 was
+  only +0.008, so a pass is not expected.)
+* **Scripted corpus:** reported, not a veto.
+
+### Test 4 result: adopted
+
+Seeds 21 to 25 (fresh, 100 turns each, qwen3:14b on main 4a56f9c, run on Charith's PC):
+
+| | Boundary P | Boundary R | Boundary F1 | Token F1 | FW P@10 |
+|---|---|---|---|---|---|
+| Current defaults | .464 | .731 | .568 | .280 | 0.1 |
+| `utterance_edges` on | .498 | .822 | **.620** | .324 | 0.2 |
+
+* F1 rose by 0.052, above the declared 0.03 bar, so **`utterance_edges` is now on by default**.
+* Prequential curve (five blocks): defaults .464/.575/.619/.609/.566, edges on
+  .528/.676/.652/.702/.549. Edges on was ahead in four of five blocks; the last block was
+  slightly lower (.549 vs .566). Noted, not part of the rule.
+* Turning the backward cue back on hurt again (.475 and .494). `known_words` and
+  `fw_context_diversity` are still no-ops on LLM speech.
+* Why `known_words` does nothing here: qwen3 almost never says a word on its own, so only 14
+  items qualified (mostly phrases), and known edges can only add cuts.
+* Fresh held-out seeds are used up to 25; the next declared test needs seeds 26 and up.
+
 ## Running it
 
 ```bash

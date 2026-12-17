@@ -49,6 +49,7 @@ class Nursery:
     rng: np.random.Generator
     objects: dict[str, Obj] = field(default_factory=dict)
     t: int = 0
+    caregiver_gaze: str | None = None  # object id the caregiver is visibly looking at, or None
 
     def __post_init__(self) -> None:
         w = self.cfg["world"]
@@ -66,11 +67,14 @@ class Nursery:
             self.objects[oid] = Obj(oid, o["name"], o["shape"], o["colour"], int(o["size"]),
                                     bool(o["movable"]), bool(o["container"]), at, at)
         # Perceptual codes: arbitrary per seed. Slots are stable per object (core object tracking).
+        # world.code_seed fixes the codes across sessions, so one CHARITH can live through many
+        # sessions with a stable perception (null: codes follow the session seed).
+        code_rng = self.rng if w.get("code_seed") is None else np.random.default_rng(int(w["code_seed"]))
         shapes = sorted({o.shape for o in self.objects.values()})
         colours = sorted({o.colour for o in self.objects.values()})
-        self._shape_code = dict(zip(shapes, self.rng.permutation(len(shapes)).tolist()))
-        self._colour_code = dict(zip(colours, self.rng.permutation(len(colours)).tolist()))
-        self._slot = dict(zip(self.objects, self.rng.permutation(len(self.objects)).tolist()))
+        self._shape_code = dict(zip(shapes, code_rng.permutation(len(shapes)).tolist()))
+        self._colour_code = dict(zip(colours, code_rng.permutation(len(colours)).tolist()))
+        self._slot = dict(zip(self.objects, code_rng.permutation(len(self.objects)).tolist()))
         self.slot_to_oid = {s: oid for oid, s in self._slot.items()}
         self.n_shapes, self.n_colours = len(shapes), len(colours)
 
@@ -230,7 +234,8 @@ class Nursery:
             out.append({"slot": self._slot[oid], "shape": self._shape_code[o.shape],
                         "colour": self._colour_code[o.colour], "size": o.size, "x": x, "y": y,
                         "moved": o.moved, "held": o.held_by == "infant", "cued": o.cued,
-                        "reachable": self.reachable(o)})
+                        "reachable": self.reachable(o),
+                        "caregiver_looks": self.caregiver_gaze == oid})
         out.sort(key=lambda d: d["slot"])
         return out
 

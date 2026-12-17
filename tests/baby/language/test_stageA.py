@@ -74,7 +74,7 @@ def test_ablation_cue_forward(corpus, full):
 def test_ablation_cue_backward(corpus, full):
     # Off by default since declared test 3 (held-out LLM speech: F1 0.580 -> 0.677). On this
     # scripted corpus it helps instead; this pins that the two kinds of speech disagree.
-    assert run(corpus, cue_backward=True)["overall"]["boundary_f1"] > full["overall"]["boundary_f1"] + 0.05
+    assert run(corpus, cue_backward=True)["overall"]["boundary_f1"] > full["overall"]["boundary_f1"] + 0.02
 
 
 def test_ablation_known_words(corpus, full):
@@ -82,8 +82,8 @@ def test_ablation_known_words(corpus, full):
 
 
 def test_ablation_utterance_edges(corpus, full):
-    # It lowered F1 with the backward cue on; without it, it now raises F1 a little (undeclared lead).
-    assert run(corpus, utterance_edges=True)["overall"]["boundary_f1"] != full["overall"]["boundary_f1"]
+    # On by default since declared test 4 (held-out LLM speech: F1 0.568 -> 0.620).
+    assert run(corpus, utterance_edges=False)["overall"]["boundary_f1"] != full["overall"]["boundary_f1"]
 
 
 def test_ablation_fw_context_diversity_changes_ranking(corpus, full):

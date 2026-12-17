@@ -115,7 +115,8 @@ class Infant:
             voc = syl * int(self.rng.integers(1, 3))
         turn = InfantTurn(gaze, {k: float(round(pp, 4)) for k, pp in zip(keys, prob)},
                           action, target, voc, heard)
-        own = {"gaze": gaze, "action": action, "target": target, "vocalisation": voc}
+        own = {"gaze": gaze, "dominance": float(prob[keys.index(gaze)]), "action": action,
+               "target": target, "vocalisation": voc}
         for lr in self.learners:
             lr.observe(t, percept, heard, own)
         return turn

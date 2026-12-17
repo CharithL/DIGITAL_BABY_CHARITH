@@ -151,6 +151,30 @@ scripted corpus only to check that the code runs; no scores from them were read.
 * **Also reported, not used to decide:** token F1, the ceiling (the share of true boundaries on
   a syllable edge), the ablations, function-word P@10, and whether `known_words` fires.
 
+## Verdict on test 2: rejected, `units` stays `letters`
+
+| Corpus | Letters F1 | Syllables F1 | Syllable ceiling |
+|---|---|---|---|
+| Scripted (seeds 1 to 8) | 0.667 | **0.069** | 0.55 |
+| Held-out qwen3:14b, seeds 11 to 15 (fresh, at 685a533, clean tree) | 0.590 | **0.032** | 0.58 |
+
+Both declared tests fail by a wide margin. With syllables the learner almost stops cutting
+(recall 0.02 to 0.04) and stores whole utterances as words ("lookattheblock"). Two causes are
+visible, though neither was tested on its own:
+
+* **The front end:** only 55 to 58% of true word boundaries fall on a syllable edge. Spelling is a
+  poor stand-in for sonority (silent e; "th" split across syllables; "look at" becomes "loo kat").
+* **The scorer:** utterances shrink to 3 to 5 units, so most gaps sit at an utterance edge, where
+  the entropy-rise score has no neighbour to compare with. A larger unit alphabet also makes each
+  context rarer. Loosening the rules helps here (backward cue off: 0.35).
+
+So the syllable idea itself is not refuted; this front end and this scorer together fail. Any
+retry needs a new declared test.
+
+On this fresh speech, letters again did best with the backward cue off (0.673 against 0.590). That
+makes three LLM corpora out of three, but it was not declared, and it hurt on the scripted corpus
+(0.55).
+
 ## Running it
 
 ```bash

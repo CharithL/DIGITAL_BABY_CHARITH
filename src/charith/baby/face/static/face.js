@@ -282,6 +282,8 @@ function turn(rec, current=false) {
 
 function pause(on) {
   paused = view.paused = on;
+  view.dirty = true;
+  view.clock.getDelta();
   if (paused) synth?.cancel();
   status(on ? "Paused" : human() ? "Live" : "Watching");
 }
@@ -306,6 +308,7 @@ events.addEventListener("hello", e => {
   }
   if (config.current) turn(config.current,true);
   if (config.paused) {
+    view.paused = false;
     view.baby.idle(.6);
     view.frame();
   }

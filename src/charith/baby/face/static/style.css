@@ -152,7 +152,7 @@ td:first-child { font-weight:600; overflow-wrap:anywhere; max-width:100px }
   .session button { font-size:13px; height:36px; padding:0 10px }
   main { display:flex; flex-direction:column; height:auto; max-height:none }
   .play { height:auto; flex:none }
-  #scene { flex:none; height:clamp(335px,78vw,530px) }
+  #scene { flex:none; height:clamp(245px,76vw,530px) }
   aside { overflow:visible }
   .controls { padding:12px }
 }

@@ -4,7 +4,14 @@ import {Baby} from "./baby.js";
 import {room, toy} from "./room.js";
 import {vec, ease, clamp, mesh, group} from "./meshes.js";
 
-const cell = .111;
+// Wrap the nearest cells around the child's legs, keeping the front row on the mat.
+function matPoint(place, seat, height) {
+  const [x,y] = [place[0]-seat[0], seat[1]-place[1]];
+  const lane = Math.abs(x);
+  const z = lane === 0 ? .306 + y*.019 :
+            lane === 1 ? .226 + y*.039 : .104 + y*.074;
+  return vec(x*[0,.119,.231,.337][Math.min(3,lane)]/Math.max(lane,1),height,z);
+}
 const carry = vec(0,.148,.18);
 
 export function syllables(text, inventory) {
@@ -52,12 +59,16 @@ function positions(snapshot, seat, toys) {
       dest = position(parent).clone();
       if (o.on) dest.y += radius + toys.get(parent.id).userData.radius;
     } else {
-      const [x,y] = o.place;
-      dest = vec((x-seat[0])*cell,radius,(.114+(seat[1]-y)*.065));
-      if (x === seat[0] && y === seat[1]) dest.z = .250;
+      dest = matPoint(o.place,seat,radius);
       // Fan out co-located objects within the same cell so they remain selectable.
       const ids = shared.get(o.place.join());
-      if (ids.length > 1) dest.x += .093 * (ids.indexOf(o.id)/(ids.length-1)-.5);
+      if (ids.length > 1) {
+        const i = ids.indexOf(o.id);
+        const count = Math.min(3,ids.length);
+        dest.x += .098 * (i%count - (count-1)/2);
+        dest.x = clamp(dest.x,-.335,.335);
+        dest.z += i>=3 ? .075 : 0;
+      }
     }
     poses.set(o.id,dest);
     return dest;
@@ -83,13 +94,13 @@ export class NurseryView {
     this.config = config;
     this.scene = new T.Scene();
     this.camera = new T.PerspectiveCamera(35,1,.01,30);
-    this.camera.position.set(0,.205,1.34);
+    this.camera.position.set(0,.205,1.425);
     this.renderer = new T.WebGLRenderer({canvas, antialias:true, alpha:false});
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = T.PCFShadowMap;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio,1.8));
     this.controls = new OrbitControls(this.camera,canvas);
-    this.controls.target.set(0,.221,.075);
+    this.controls.target.set(0,.225,.075);
     Object.assign(this.controls, {enablePan:false,enableZoom:false,minAzimuthAngle:-.105,
       maxAzimuthAngle:.105,minPolarAngle:1.515,maxPolarAngle:1.635,enableDamping:true});
     this.controls.update();
@@ -97,9 +108,10 @@ export class NurseryView {
     const resize = () => {
       const w = canvas.clientWidth, h = canvas.clientHeight;
       this.camera.aspect = w/h;
-      this.camera.fov = 2*Math.atan(Math.max(512/2350,.297/this.camera.aspect))*180/Math.PI;
+      this.camera.fov = 2*Math.atan(Math.max(512/2350,.310/this.camera.aspect))*180/Math.PI;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w,h,false);
+      this.dirty = true;
     };
     new ResizeObserver(resize).observe(canvas);
     resize();
@@ -113,7 +125,12 @@ export class NurseryView {
     this.picking(canvas, select);
     this.bubble = document.getElementById("babble");
     this.clock = new T.Clock();
-    this.renderer.setAnimationLoop(() => this.frame());
+    // A paused nursery only needs a new frame when the caregiver moves the camera.
+    this.dirty = true;
+    this.controls.addEventListener("change", () => { this.dirty=true; });
+    this.renderer.setAnimationLoop(() => {
+      if (!this.paused || this.dirty) this.frame();
+    });
   }
 
   picking(canvas, select) {
@@ -197,8 +214,7 @@ export class NurseryView {
       if (action && parentMoved) {
         const seat = this.config.world.seat;
         if (action.atom === "GRASP") motion.via = carry;
-        else if (action.to) motion.via = vec((action.to[0]-seat[0])*cell,
-          obj.userData.radius,release ? .250 : .114+(seat[1]-action.to[1])*.065);
+        else if (action.to) motion.via = matPoint(action.to,seat,obj.userData.radius);
         else if (action.in) motion.via = this.toys.get(action.in).position.clone();
         else if (action.atom === "SHAKE") motion.delay = .5;
         if (motion.via) motion.duration *= .58;
@@ -229,7 +245,7 @@ export class NurseryView {
       const height = obj.position.y - obj.userData.radius;
       obj.contact.position.set(obj.position.x,.004,obj.position.z);
       obj.contact.visible = obj.visible;
-      obj.contact.material.opacity = .56 * clamp(1-height*9,.16,1);
+      obj.contact.material.opacity = .83 * clamp(1-height*9,.16,1);
       obj.traverse(child => {
         if (child.material?.emissive) {
           child.material.emissive.setHex(this.joint && obj===this.attended ? 0x130900 : 0);
@@ -240,6 +256,7 @@ export class NurseryView {
 
   frame() {
     const dt = this.clock.getDelta();
+    this.dirty = false;
     this.controls.update();
     if (!this.paused) {
       const elapsed = this.baby.clock - (this.started ?? 0);

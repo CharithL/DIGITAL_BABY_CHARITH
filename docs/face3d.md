@@ -4,6 +4,11 @@ The 3D nursery lets you take the caregiver's turn and see what CHARITH is lookin
 learning. The browser follows the same [nursery](nursery.md) session that produces the experiment
 logs. You can also watch a scripted caregiver or a local Ollama caregiver.
 
+![CHARITH looking at a duck in the live 3D view](../assets/nursery/preview.png)
+
+The [editable Blender scene and rebuild instructions](../assets/nursery/README.md) are
+available for artists. The live view uses the exported 3D model in the browser.
+
 ## Start on Windows
 
 From the repository root, using the project's Python 3.11+ environment, run this in PowerShell.
@@ -18,7 +23,7 @@ leaves it running. Use **Stop and save** or press **Ctrl+C** in PowerShell to en
 
 On a new checkout, install the project's existing dependencies once with
 `python -m pip install -e .`. The face adds no Python dependencies or build step. The browser needs
-WebGL 2 and access to jsDelivr for Three.js 0.170.0 and its matching controls and geometry modules.
+WebGL 2 and access to jsDelivr for Three.js 0.170.0 and its matching controls, GLTFLoader and geometry modules.
 It may require a click before allowing audio.
 
 ## Play
@@ -46,7 +51,7 @@ It may require a click before allowing audio.
 
 | Nursery or learner signal | What you see |
 |---|---|
-| Gaze at a toy | The eyes lead, limited to 35° sideways and 25° vertically. The head follows about 30% of the turn. |
+| Gaze at a toy | The eyes lead, limited to 9.5° sideways, 6° down and 13° up relative to the head. The head follows about a quarter of the turn. |
 | Gaze at `face` | CHARITH looks at the camera, including when you turn the view. |
 | Dominance below 0.4 | Small eye movements of up to 3° every 200–400 ms. A strong fixation stays steady. |
 | Top three attention probabilities | Three bars show the leading candidates. CHARITH samples a gaze, so it can look at a lower-ranked toy. |
@@ -57,7 +62,7 @@ It may require a click before allowing audio.
 | Babble | The mouth follows the configured syllables, about 180 ms each. A bubble shows the actual vocalisation. Optional speech synthesis uses a high pitch. |
 | Caregiver speech | The bottom bubble shows the utterance. Only a watched caregiver is read aloud. |
 | Caregiver gaze and joint attention | A ring marks the attended toy. Shared attention lights up the ring and toy. The nursery flag `infant_sees_caregiver_gaze` controls whether CHARITH perceives your gaze. |
-| World snapshot | The mat shows the 7 × 5 grid. Row 4 is nearest CHARITH. Toys sharing a cell can be offset slightly within it for selection. Stacks follow their supports. Visibility follows the record. |
+| World snapshot | The 7 × 5 grid maps onto the quilt around the legs. Row 4 is nearest CHARITH. Toys sharing a cell fan out for selection. Stacks follow their supports. Visibility follows the record. |
 | New [Stage B](stageB.md) binding | Brows rise and eyes widen for 0.6 s. The gate flashes the chunks and the toy attended to **one turn earlier**, when the speech was produced. |
 | Idle | Small breathing motions and blinks every 2–6 seconds leave the gaze target unchanged. |
 

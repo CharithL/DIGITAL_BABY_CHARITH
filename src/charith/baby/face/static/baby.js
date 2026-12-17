@@ -1,8 +1,7 @@
-import * as T from "three";
 import {vec, clamp, ease} from "./meshes.js";
 
 const down = vec(0,-1,0), rad = Math.PI/180;
-const rest = side => vec(side*.177,.041,.113);
+const rest = side => vec(side*.18,.035,.118);
 
 function makeArm(find, side) {
   const suffix = side<0 ? "_L" : "_R";
@@ -31,10 +30,10 @@ function poseArm(arm,goal,grip) {
   bone(arm.upper,joint,elbow,.115);
   bone(arm.lower,elbow,hand.position,.114);
   hand.rotation.order="ZXY";
-  hand.rotation.set(-.92+grip*.38,side*.18,-side*(.15+grip*1.04));
+  hand.rotation.set(-1.09+grip*.49,side*.18,-side*(.15+grip*1.16));
   arm.thumb.rotation.z=-side*(.79-grip*.36);
   arm.fingers.forEach((finger,i)=>{
-    finger.rotation.x=.14+grip*.74;
+    finger.rotation.x=.14+grip*.48;
     finger.rotation.z=side*(i-1.5)*(.116-.089*grip);
   });
 }
@@ -95,7 +94,7 @@ export class Baby {
     const v = this.point.clone().sub(this.head.position);
     const yaw = Math.atan2(v.x, v.z);
     const pitch = -Math.atan2(v.y, Math.hypot(v.x,v.z));
-    const turn = this.eyeContact ? .94 : .25;
+    const turn = this.eyeContact ? .94 : .24;
     const headEase = 1 - Math.exp(-6*dt);
     this.head.rotation.order = "YXZ";
     this.head.rotation.z = .037;
@@ -109,7 +108,9 @@ export class Baby {
     } else this.jitter.set(0,0,0);
     const blink = Math.sin(Math.PI * clamp((this.clock-this.blinkAt)/.17, 0, 1));
     const target = this.head.worldToLocal(this.point.clone());
-    this.morph("Blink",blink + (1-blink)*(this.eyeContact ? 0 : .35));
+    // The upper lids follow the pupils down without snapping shut when attention shifts.
+    const downLook=clamp(this.head.rotation.x-.13,0,.15)/.15;
+    this.morph("Blink",blink + (1-blink)*downLook*.36);
     this.morph("Binding",surprise);
     for (const eye of this.eyes) {
       const local = target.clone().sub(eye.position);
@@ -148,7 +149,9 @@ export class Baby {
       }
       if (this.held) {
         const center = this.held.position;
-        const contact = center.clone().add(vec(arm.side*(this.held.userData.radius+.007),-.003,-.004));
+        const {radius,shape}=this.held.userData;
+        const contact = center.clone().add(vec(arm.side*(radius+.025),
+          shape==="duck" ? -.012 : .004,.016));
         grip = 1 - ease((center.distanceTo(arm.joint)-.235)/.090);
         goal.lerp(contact, grip);
       }

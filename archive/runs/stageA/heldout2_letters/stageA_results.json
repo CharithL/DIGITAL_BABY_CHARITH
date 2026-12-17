@@ -1,0 +1,263 @@
+{
+ "config": {
+  "flags": {
+   "cue_forward": true,
+   "cue_backward": true,
+   "utterance_edges": false,
+   "known_words": true,
+   "fw_context_diversity": true
+  },
+  "params": {
+   "units": "letters",
+   "max_order": 3,
+   "min_count": 2,
+   "threshold": 0.0,
+   "require_agreement": true,
+   "known_min_count": 2,
+   "known_min_len": 2,
+   "known_max_len": 8
+  }
+ },
+ "config_digest": "809f5b1f88f7",
+ "sources": [
+  "runs/nursery/_stageA_heldout2\\qwen3-14b_seed11_100.steps.jsonl",
+  "runs/nursery/_stageA_heldout2\\qwen3-14b_seed12_100.steps.jsonl",
+  "runs/nursery/_stageA_heldout2\\qwen3-14b_seed13_100.steps.jsonl",
+  "runs/nursery/_stageA_heldout2\\qwen3-14b_seed14_100.steps.jsonl",
+  "runs/nursery/_stageA_heldout2\\qwen3-14b_seed15_100.steps.jsonl"
+ ],
+ "git_commit": "685a533bb4ae70834702844c7d3a02d14eb50218",
+ "git_dirty": false,
+ "full": {
+  "utterances": 500,
+  "units": "letters",
+  "unit_boundary_ceiling": 1.0,
+  "overall": {
+   "boundary_precision": 0.565,
+   "boundary_recall": 0.616,
+   "boundary_f1": 0.59,
+   "token_f1": 0.353
+  },
+  "final_block": {
+   "block": 5,
+   "utterances": 100,
+   "boundary_precision": 0.66,
+   "boundary_recall": 0.651,
+   "boundary_f1": 0.655,
+   "token_f1": 0.449
+  },
+  "curve": [
+   {
+    "block": 1,
+    "utterances": 100,
+    "boundary_precision": 0.388,
+    "boundary_recall": 0.333,
+    "boundary_f1": 0.358,
+    "token_f1": 0.107
+   },
+   {
+    "block": 2,
+    "utterances": 100,
+    "boundary_precision": 0.525,
+    "boundary_recall": 0.583,
+    "boundary_f1": 0.553,
+    "token_f1": 0.318
+   },
+   {
+    "block": 3,
+    "utterances": 100,
+    "boundary_precision": 0.653,
+    "boundary_recall": 0.829,
+    "boundary_f1": 0.731,
+    "token_f1": 0.511
+   },
+   {
+    "block": 4,
+    "utterances": 100,
+    "boundary_precision": 0.55,
+    "boundary_recall": 0.683,
+    "boundary_f1": 0.609,
+    "token_f1": 0.345
+   },
+   {
+    "block": 5,
+    "utterances": 100,
+    "boundary_precision": 0.66,
+    "boundary_recall": 0.651,
+    "boundary_f1": 0.655,
+    "token_f1": 0.449
+   }
+  ],
+  "lexicon_size": 74,
+  "lexicon_precision": 0.338,
+  "top_words": [
+   "lo",
+   "ok",
+   "the",
+   "ck",
+   "you",
+   "okat",
+   "at",
+   "th",
+   "theblo",
+   "ball",
+   "duck",
+   "have",
+   "cup",
+   "box",
+   "eblo",
+   "ch",
+   "thecup",
+   "arith",
+   "t's",
+   "me"
+  ],
+  "function_word_top": [
+   "lo",
+   "you",
+   "the",
+   "th",
+   "ok",
+   "okat",
+   "ck",
+   "at",
+   "t's",
+   "theblo"
+  ],
+  "function_word_precision_at_k": 0.3,
+  "examples": [
+   "lo ok at me",
+   "you sayga",
+   "lo ok at me",
+   "yousayga",
+   "lo okat the cup",
+   "wantthe cup",
+   "yousayba",
+   "lo ok the ball"
+  ]
+ },
+ "baselines": {
+  "utterance_as_word": {
+   "boundary_precision": 0.0,
+   "boundary_recall": 0.0,
+   "boundary_f1": 0.0,
+   "token_f1": 0.001
+  },
+  "random_at_true_rate": {
+   "boundary_precision": 0.217,
+   "boundary_recall": 0.213,
+   "boundary_f1": 0.215,
+   "token_f1": 0.071
+  }
+ },
+ "saffran": {
+  "word_familiarity": 1.0,
+  "partword_familiarity": 0.667,
+  "words_beat_partwords": true,
+  "top4_lexicon_are_the_words": true,
+  "top_lexicon": [
+   "padoti",
+   "tupiro",
+   "golabu",
+   "bidaku"
+  ],
+  "segmentation_sample": "bidaku padoti tupiro golabu tupiro padoti tupiro padoti bidaku tupiro bidaku tupiro bidaku tupiro golabu padoti tupiro golabu tupiro padoti"
+ },
+ "ablations": {
+  "cue_forward=False": {
+   "boundary_precision": 0.344,
+   "boundary_recall": 0.543,
+   "boundary_f1": 0.421,
+   "token_f1": 0.154,
+   "function_word_precision_at_k": 0.4,
+   "function_word_top": [
+    "th",
+    "lo",
+    "theb",
+    "the",
+    "at",
+    "ch",
+    "you",
+    "re",
+    "ok",
+    "it"
+   ]
+  },
+  "cue_backward=False": {
+   "boundary_precision": 0.547,
+   "boundary_recall": 0.874,
+   "boundary_f1": 0.673,
+   "token_f1": 0.396,
+   "function_word_precision_at_k": 0.3,
+   "function_word_top": [
+    "the",
+    "you",
+    "lo",
+    "cha",
+    "th",
+    "wa",
+    "t's",
+    "ok",
+    "he",
+    "said"
+   ]
+  },
+  "utterance_edges=True": {
+   "boundary_precision": 0.565,
+   "boundary_recall": 0.624,
+   "boundary_f1": 0.593,
+   "token_f1": 0.369,
+   "function_word_precision_at_k": 0.2,
+   "function_word_top": [
+    "the",
+    "you",
+    "th",
+    "lo",
+    "ok",
+    "theblo",
+    "ck",
+    "okat",
+    "t's",
+    "ch"
+   ]
+  },
+  "known_words=False": {
+   "boundary_precision": 0.565,
+   "boundary_recall": 0.616,
+   "boundary_f1": 0.59,
+   "token_f1": 0.353,
+   "function_word_precision_at_k": 0.3,
+   "function_word_top": [
+    "lo",
+    "you",
+    "the",
+    "th",
+    "ok",
+    "okat",
+    "ck",
+    "at",
+    "t's",
+    "theblo"
+   ]
+  },
+  "fw_context_diversity=False": {
+   "boundary_precision": 0.565,
+   "boundary_recall": 0.616,
+   "boundary_f1": 0.59,
+   "token_f1": 0.353,
+   "function_word_precision_at_k": 0.3,
+   "function_word_top": [
+    "lo",
+    "ok",
+    "the",
+    "ck",
+    "you",
+    "okat",
+    "at",
+    "th",
+    "theblo",
+    "ball"
+   ]
+  }
+ }
+}

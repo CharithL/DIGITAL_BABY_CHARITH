@@ -1,0 +1,53 @@
+{
+ "turns": 100,
+ "caregiver_utterances": 100,
+ "mean_words_per_utterance": 3.09,
+ "caregiver_vocabulary": 38,
+ "top_words": {
+  "the": 63,
+  "look": 47,
+  "you": 27,
+  "duck": 26,
+  "block": 21,
+  "box": 12,
+  "ball": 11,
+  "have": 10,
+  "at": 9,
+  "cup": 8,
+  "charith": 8,
+  "a": 6,
+  "nice": 5,
+  "smile": 5,
+  "that's": 5
+ },
+ "joint_attention_rate": 0.33,
+ "follow_in_label_rate": 0.25,
+ "responsive_rate": 0.0,
+ "contingent_rate": 0.0,
+ "gate_candidates": 0,
+ "infant_actions": 2,
+ "infant_vocalisations": 19,
+ "infant_gaze_share": {
+  "face": 0.24,
+  "duck": 0.17,
+  "box": 0.14,
+  "block2": 0.13,
+  "ball": 0.12,
+  "cup": 0.1,
+  "block1": 0.1
+ },
+ "gaze_on_moved_rate": 0.02,
+ "gaze_switch_rate": 0.545,
+ "mean_dominance": 0.376,
+ "effect_atoms": {
+  "POINT": 13,
+  "MOVE": 2
+ },
+ "caregiver_errors": 0,
+ "caregiver_action_errors": 0,
+ "mean_llm_latency_s": null,
+ "seed": 101,
+ "config_digest": "5c39806d939e",
+ "caregiver_backend": "replay",
+ "caregiver_model": null
+}

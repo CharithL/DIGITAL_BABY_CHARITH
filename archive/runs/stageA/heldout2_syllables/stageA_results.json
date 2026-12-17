@@ -1,0 +1,263 @@
+{
+ "config": {
+  "flags": {
+   "cue_forward": true,
+   "cue_backward": true,
+   "utterance_edges": false,
+   "known_words": true,
+   "fw_context_diversity": true
+  },
+  "params": {
+   "units": "syllables",
+   "max_order": 3,
+   "min_count": 2,
+   "threshold": 0.0,
+   "require_agreement": true,
+   "known_min_count": 2,
+   "known_min_len": 2,
+   "known_max_len": 8
+  }
+ },
+ "config_digest": "4c4a86632d65",
+ "sources": [
+  "runs/nursery/_stageA_heldout2\\qwen3-14b_seed11_100.steps.jsonl",
+  "runs/nursery/_stageA_heldout2\\qwen3-14b_seed12_100.steps.jsonl",
+  "runs/nursery/_stageA_heldout2\\qwen3-14b_seed13_100.steps.jsonl",
+  "runs/nursery/_stageA_heldout2\\qwen3-14b_seed14_100.steps.jsonl",
+  "runs/nursery/_stageA_heldout2\\qwen3-14b_seed15_100.steps.jsonl"
+ ],
+ "git_commit": "685a533bb4ae70834702844c7d3a02d14eb50218",
+ "git_dirty": false,
+ "full": {
+  "utterances": 500,
+  "units": "syllables",
+  "unit_boundary_ceiling": 0.576,
+  "overall": {
+   "boundary_precision": 0.679,
+   "boundary_recall": 0.016,
+   "boundary_f1": 0.032,
+   "token_f1": 0.015
+  },
+  "final_block": {
+   "block": 5,
+   "utterances": 100,
+   "boundary_precision": 0.333,
+   "boundary_recall": 0.013,
+   "boundary_f1": 0.024,
+   "token_f1": 0.013
+  },
+  "curve": [
+   {
+    "block": 1,
+    "utterances": 100,
+    "boundary_precision": 0.75,
+    "boundary_recall": 0.012,
+    "boundary_f1": 0.024,
+    "token_f1": 0.0
+   },
+   {
+    "block": 2,
+    "utterances": 100,
+    "boundary_precision": 1.0,
+    "boundary_recall": 0.009,
+    "boundary_f1": 0.017,
+    "token_f1": 0.009
+   },
+   {
+    "block": 3,
+    "utterances": 100,
+    "boundary_precision": 0.8,
+    "boundary_recall": 0.016,
+    "boundary_f1": 0.031,
+    "token_f1": 0.013
+   },
+   {
+    "block": 4,
+    "utterances": 100,
+    "boundary_precision": 0.875,
+    "boundary_recall": 0.034,
+    "boundary_f1": 0.065,
+    "token_f1": 0.038
+   },
+   {
+    "block": 5,
+    "utterances": 100,
+    "boundary_precision": 0.333,
+    "boundary_recall": 0.013,
+    "boundary_f1": 0.024,
+    "token_f1": 0.013
+   }
+  ],
+  "lexicon_size": 45,
+  "lexicon_precision": 0.067,
+  "top_words": [
+   "lookattheblock",
+   "youhavetheblock",
+   "lookatthecup",
+   "lookattheduck",
+   "lookattheball",
+   "lookatthebox",
+   "looktheblock",
+   "looktheball",
+   "lookthecup",
+   "hellocharith",
+   "youhavetheduck",
+   "looktheduck",
+   "wanttheball",
+   "you",
+   "wantthecup",
+   "lookthebox",
+   "lookatme",
+   "yousaiddada",
+   "smileforme",
+   "redball"
+  ],
+  "function_word_top": [
+   "you",
+   "lookattheblock",
+   "youhavetheblock",
+   "lookatthecup",
+   "lookattheduck",
+   "lookattheball",
+   "lookatthebox",
+   "looktheblock",
+   "looktheball",
+   "youhavet"
+  ],
+  "function_word_precision_at_k": 0.1,
+  "examples": [
+   "lookatme",
+   "yousayga",
+   "lookatme",
+   "yousayga",
+   "lookatthecup",
+   "wantthecup",
+   "yousayba",
+   "looktheball"
+  ]
+ },
+ "baselines": {
+  "utterance_as_word": {
+   "boundary_precision": 0.0,
+   "boundary_recall": 0.0,
+   "boundary_f1": 0.0,
+   "token_f1": 0.001
+  },
+  "random_at_true_rate": {
+   "boundary_precision": 0.217,
+   "boundary_recall": 0.213,
+   "boundary_f1": 0.215,
+   "token_f1": 0.071
+  }
+ },
+ "saffran": {
+  "word_familiarity": 1.0,
+  "partword_familiarity": 0.667,
+  "words_beat_partwords": true,
+  "top4_lexicon_are_the_words": true,
+  "top_lexicon": [
+   "padoti",
+   "tupiro",
+   "golabu",
+   "bidaku"
+  ],
+  "segmentation_sample": "bidaku padoti tupiro golabu tupiro padoti tupiro padoti bidaku tupiro bidaku tupiro bidaku tupiro golabu padoti tupiro golabu tupiro padoti"
+ },
+ "ablations": {
+  "cue_forward=False": {
+   "boundary_precision": 0.76,
+   "boundary_recall": 0.111,
+   "boundary_f1": 0.193,
+   "token_f1": 0.065,
+   "function_word_precision_at_k": 0.1,
+   "function_word_top": [
+    "you",
+    "lookat",
+    "harith",
+    "look",
+    "thecup",
+    "theduck",
+    "thebox",
+    "theball",
+    "lookattheblock",
+    "looktheblock"
+   ]
+  },
+  "cue_backward=False": {
+   "boundary_precision": 0.75,
+   "boundary_recall": 0.227,
+   "boundary_f1": 0.349,
+   "token_f1": 0.171,
+   "function_word_precision_at_k": 0.0,
+   "function_word_top": [
+    "lookatthe",
+    "lookthe",
+    "charit",
+    "ball",
+    "cup",
+    "duck",
+    "youhavet",
+    "box",
+    "lookat",
+    "rith"
+   ]
+  },
+  "utterance_edges=True": {
+   "boundary_precision": 0.958,
+   "boundary_recall": 0.059,
+   "boundary_f1": 0.111,
+   "token_f1": 0.014,
+   "function_word_precision_at_k": 0.1,
+   "function_word_top": [
+    "lookat",
+    "you",
+    "wanttheball",
+    "lookatthebox",
+    "lookattheblock",
+    "thebox",
+    "lookattheduck",
+    "wantthecup",
+    "lookatme",
+    "youhavetheblock"
+   ]
+  },
+  "known_words=False": {
+   "boundary_precision": 0.467,
+   "boundary_recall": 0.006,
+   "boundary_f1": 0.012,
+   "token_f1": 0.004,
+   "function_word_precision_at_k": 0.0,
+   "function_word_top": [
+    "lookattheblock",
+    "youhavetheblock",
+    "lookatthecup",
+    "lookattheball",
+    "lookattheduck",
+    "looktheblock",
+    "looktheball",
+    "youhavet",
+    "lookatthebox",
+    "lookthecup"
+   ]
+  },
+  "fw_context_diversity=False": {
+   "boundary_precision": 0.679,
+   "boundary_recall": 0.016,
+   "boundary_f1": 0.032,
+   "token_f1": 0.015,
+   "function_word_precision_at_k": 0.0,
+   "function_word_top": [
+    "lookattheblock",
+    "youhavetheblock",
+    "lookatthecup",
+    "lookattheduck",
+    "lookattheball",
+    "lookatthebox",
+    "looktheblock",
+    "looktheball",
+    "lookthecup",
+    "hellocharith"
+   ]
+  }
+ }
+}

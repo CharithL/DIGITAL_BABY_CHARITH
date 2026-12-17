@@ -1,0 +1,175 @@
+{
+ "kind": "nursery_session",
+ "seed": 4,
+ "config": {
+  "steps": 100,
+  "flags": {
+   "caregiver": true,
+   "caregiver_sees_gaze": true,
+   "caregiver_actions": true,
+   "infant_actions": true,
+   "babble": true,
+   "attention_motion": true,
+   "attention_novelty": true,
+   "attention_cue": true,
+   "attention_speech": true,
+   "hear_word_boundaries": false
+  },
+  "world": {
+   "width": 7,
+   "height": 5,
+   "infant_seat": [
+    3,
+    4
+   ],
+   "reach_radius": 1.5,
+   "objects": [
+    {
+     "name": "ball",
+     "shape": "sphere",
+     "colour": "red",
+     "size": 1,
+     "movable": true,
+     "container": false,
+     "at": [
+      1,
+      1
+     ]
+    },
+    {
+     "name": "cup",
+     "shape": "cylinder",
+     "colour": "blue",
+     "size": 1,
+     "movable": true,
+     "container": true,
+     "at": [
+      5,
+      1
+     ]
+    },
+    {
+     "name": "duck",
+     "shape": "duck",
+     "colour": "yellow",
+     "size": 1,
+     "movable": true,
+     "container": false,
+     "at": [
+      2,
+      3
+     ]
+    },
+    {
+     "name": "block",
+     "shape": "cube",
+     "colour": "green",
+     "size": 1,
+     "movable": true,
+     "container": false,
+     "at": [
+      4,
+      3
+     ]
+    },
+    {
+     "name": "block",
+     "shape": "cube",
+     "colour": "green",
+     "size": 1,
+     "movable": true,
+     "container": false,
+     "at": [
+      5,
+      3
+     ]
+    },
+    {
+     "name": "box",
+     "shape": "box",
+     "colour": "brown",
+     "size": 3,
+     "movable": false,
+     "container": true,
+     "at": [
+      0,
+      4
+     ]
+    }
+   ]
+  },
+  "infant": {
+   "attention": {
+    "w_motion": 2.0,
+    "w_novelty": 1.5,
+    "w_cue": 3.0,
+    "w_speech": 1.0,
+    "w_held": 1.0,
+    "inertia": 1.0,
+    "habituation": 0.15,
+    "recovery": 0.01,
+    "temperature": 0.6
+   },
+   "p_act": 0.35,
+   "p_babble": 0.2,
+   "syllables": [
+    "ba",
+    "da",
+    "ma",
+    "ga",
+    "a",
+    "oo",
+    "uh"
+   ]
+  },
+  "caregiver": {
+   "backend": "ollama",
+   "support": 1.0,
+   "p_speak": 0.7,
+   "p_act": 0.15,
+   "p_follow": 0.85,
+   "llm_action_rate": 0.2,
+   "llm_action_cooldown": 3,
+   "history_turns": 4,
+   "max_words": 8,
+   "ollama": {
+    "host": "http://localhost:11434",
+    "model": "qwen3:14b",
+    "temperature": 0.7,
+    "num_predict": 80,
+    "think": false,
+    "timeout_s": 60,
+    "retries": 1
+   },
+   "replay_log": null
+  }
+ },
+ "config_digest": "19c59540c55d",
+ "caregiver_backend": "ollama",
+ "caregiver_model": "qwen3:14b",
+ "slot_to_object": {
+  "0": "box",
+  "1": "block1",
+  "2": "ball",
+  "3": "block2",
+  "4": "duck",
+  "5": "cup"
+ },
+ "shape_codes": {
+  "box": 4,
+  "cube": 3,
+  "cylinder": 0,
+  "duck": 2,
+  "sphere": 1
+ },
+ "colour_codes": {
+  "blue": 2,
+  "brown": 1,
+  "green": 0,
+  "red": 4,
+  "yellow": 3
+ },
+ "started_at": "2026-12-16T20:39:06+00:00",
+ "git_commit": "3ee57abd4a3a84f016f4e6b16209d3a666b607d0",
+ "git_dirty": false
+}

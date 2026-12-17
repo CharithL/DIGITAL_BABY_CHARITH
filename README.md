@@ -28,6 +28,9 @@ noise on three more seeds (entries 50–51).
 scripted or replayed) and full logs of what CHARITH and the caregiver attend to and say. See
 [`docs/nursery.md`](docs/nursery.md).
 
+**Stage A (2026-12-16).** A sequence learner that finds word boundaries in the nursery's letter
+stream from statistics alone (no word list, no embeddings). See [`docs/stageA.md`](docs/stageA.md).
+
 ---
 
 ## How the code fits together

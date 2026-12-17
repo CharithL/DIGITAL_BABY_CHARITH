@@ -9,7 +9,10 @@ from pathlib import Path
 
 import _bootstrap  # noqa: F401  (threads + path)
 from charith.baby.face.config import CAREGIVERS, face_config, nursery_config
-from charith.baby.face.mind import load_mind, new_mind, save_mind
+from charith.baby.face.mind import new_mind, save_mind
+from charith.baby.language.checkpoint import check_perception, load_mind, perception_of
+from charith.baby.nursery.world import Nursery
+import numpy as np
 from charith.baby.face.server import FaceServer, FaceSession
 from charith.baby.nursery.session import git_state, run_session
 
@@ -22,6 +25,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--port", type=int)
     ap.add_argument("--no-learn", action="store_true")
     ap.add_argument("--fresh-mind", action="store_true", help="ignore the previous checkpoint")
+    ap.add_argument("--from-mind", type=Path,
+                    help="start from this saved brain (e.g. one rebuilt from Stage B runs); it is only "
+                         "read, never written: play continues in the face's own mind_file")
     ap.add_argument("--nursery-config")
     ap.add_argument("--seed", type=int, default=int(time.time()))
     ap.add_argument("--out", type=Path, help="session log directory")
@@ -36,15 +42,39 @@ def main(argv: list[str] | None = None) -> None:
     out = args.out or Path("runs/face") / stamp
     path = Path(face["mind_file"])
     code_seed = face["code_seed"]
-    mind = None
+    mind, sessions, parent, meta = None, [], None, {}
     if face["learn"]:
-        mind = new_mind() if args.fresh_mind or not path.exists() else load_mind(path, code_seed)
+        if args.from_mind:
+            if path.exists() and path.resolve() == args.from_mind.resolve():
+                raise SystemExit("--from-mind must not be the face's own mind_file")
+            mind, meta = load_mind(args.from_mind, code_seed)
+            sessions, parent = meta["sessions"], str(args.from_mind)
+            if path.exists():  # keep the face's earlier brain; never lose learning
+                kept = path.with_name(f"{path.stem}.before_{stamp}{path.suffix}")
+                path.replace(kept)
+                print(f"Earlier face brain kept as {kept}", flush=True)
+        elif not args.fresh_mind and path.exists():
+            mind, meta = load_mind(path, code_seed)
+            sessions, parent = meta["sessions"], meta.get("parent")
+        else:
+            if path.exists():  # --fresh-mind: keep the old brain rather than overwrite it
+                kept = path.with_name(f"{path.stem}.before_{stamp}{path.suffix}")
+                path.replace(kept)
+                print(f"Earlier face brain kept as {kept}", flush=True)
+            mind = new_mind()
+        check_perception(meta, Nursery(cfg, np.random.default_rng(0)))
+        print(f"CHARITH's brain: {len(sessions)} earlier sessions, {mind.words.n_events} word bindings",
+              flush=True)
     session = FaceSession(cfg, face, mind)
     commit = git_state()["git_commit"]
 
+    this = {"run": str(out), "seed": args.seed, "caregiver": face["caregiver"], "via": "face"}
+
     def checkpoint() -> None:
         if mind is not None:
-            save_mind(path, mind, code_seed, commit)
+            save_mind(path, mind, code_seed, commit, sessions=[*sessions, {**this,
+                      "bindings_after": int(mind.words.n_events)}], parent=parent,
+                      perception=perception_of(Nursery(cfg, np.random.default_rng(0))))
 
     def on_step(rec: dict) -> None:
         session.on_step(rec)

@@ -1,39 +1,26 @@
 """Persistence and evaluator-only projections of the two existing learners."""
 from __future__ import annotations
 
-import pickle
 from pathlib import Path
 
-from ..language.config import load_config as stageA_config
-from ..language.sequence import SequenceLearner
-from ..language.stageb import decode_grounded, stageB_config
-from ..language.words import InfantMind, WordLearner
+from ..language.checkpoint import load_mind as _load, new_mind, save_mind as _save  # noqa: F401
+from ..language.stageb import decode_grounded
+from ..language.words import InfantMind
 from ..nursery.world import Nursery
 
 
-def new_mind() -> InfantMind:
-    seq = SequenceLearner(stageA_config())
-    return InfantMind(seq, WordLearner(stageB_config(), seq))
-
-
-def save_mind(path: Path, mind: InfantMind, code_seed: int, git_commit: str | None) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix + ".tmp")
-    with temp.open("wb") as f:
-        pickle.dump({"version": 1, "code_seed": code_seed, "git_commit": git_commit,
-                     "mind": mind}, f, protocol=pickle.HIGHEST_PROTOCOL)
-    temp.replace(path)
+def save_mind(path: Path, mind: InfantMind, code_seed: int, git_commit: str | None,
+              sessions: list | None = None, parent: str | None = None,
+              perception: dict | None = None) -> None:
+    """The face's own rolling checkpoint (overwritten as play goes on, by design). It is a
+    copy: a checkpoint the face started from is never written to."""
+    _save(path, mind, code_seed=code_seed, git_commit=git_commit, sessions=sessions or [],
+          note="face rolling checkpoint", parent=parent, perception=perception,
+          overwrite=True)
 
 
 def load_mind(path: Path, code_seed: int) -> InfantMind:
-    # Local, trusted checkpoints only. This path is never supplied by the browser.
-    with path.open("rb") as f:
-        saved = pickle.load(f)
-    if saved["version"] != 1:
-        raise ValueError("unsupported mind version")
-    if saved["code_seed"] != code_seed:
-        raise ValueError("mind saved with a different code_seed (choose another file or --fresh-mind)")
-    return saved["mind"]
+    return _load(path, code_seed)[0]
 
 
 class Readout:

@@ -19,7 +19,8 @@ def test_infant_percept_has_no_names_and_codes_are_permuted():
     p = w.infant_percept()
     assert len(p) == 6
     for d in p:
-        assert set(d) == {"slot", "shape", "colour", "size", "x", "y", "moved", "held", "cued", "reachable"}
+        assert set(d) == {"slot", "shape", "colour", "size", "x", "y", "moved", "held", "cued", "reachable",
+                          "caregiver_looks"}
         assert all(not isinstance(v, str) for v in d.values())
     codes = [tuple(sorted(make(s)._shape_code.items())) for s in range(8)]
     assert len(set(codes)) > 1

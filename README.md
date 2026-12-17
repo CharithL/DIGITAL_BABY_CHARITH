@@ -31,6 +31,10 @@ scripted or replayed) and full logs of what CHARITH and the caregiver attend to 
 **Stage A (2026-12-16).** A sequence learner that finds word boundaries in the nursery's letter
 stream from statistics alone (no word list, no embeddings). See [`docs/stageA.md`](docs/stageA.md).
 
+**Stage B, first version (2026-12-17).** First words bound to shapes only through the attention
+gate (dominance, joint attention, contingency), judged from CHARITH's own percepts. See
+[`docs/stageB.md`](docs/stageB.md).
+
 ---
 
 ## How the code fits together

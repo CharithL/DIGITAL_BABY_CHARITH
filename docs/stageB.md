@@ -1,0 +1,67 @@
+# Stage B: first words through the attention gate (milestone 3, first version)
+
+CHARITH's word learner (`src/charith/baby/language/words.py`) binds word forms to what it
+perceives:
+
+* **Word forms** are the chunks that the Stage A segmenter cuts from what it hears.
+* **Perception** is the shape and colour codes from its core object system.
+
+A binding is stored only on turns that pass the gate. Every condition is judged from what
+CHARITH itself perceives:
+
+1. **Dominance:** last turn, one thing held at least half of its attention.
+2. **Joint attention:** the caregiver was visibly looking at that thing. Caregiver head direction
+   is now part of the percept, under the nursery flag `infant_sees_caregiver_gaze`.
+3. **Contingency:** the exchange followed CHARITH's lead. Either it acted on the thing, or it
+   attended to the thing before the caregiver cued it.
+
+Speech heard at turn t is paired with last turn's attention, because that is when it was said.
+The learner never reads names, the caregiver's `attending_to` field or the log, and a test checks
+this. `world.code_seed` keeps CHARITH's perceptual codes stable across sessions, so one CHARITH
+can live through many sessions.
+
+## First results (scripted caregiver, support 0.3, 4 sessions × 300 turns, code seed 7)
+
+At support 0.3 the caregiver often labels its own focus rather than CHARITH's, which is the
+setting where a gate should matter.
+
+| Condition | Bindings | Purity of true object words | Object words known |
+|---|---|---|---|
+| Full gate | 224 | **0.99** | 3 (ball, duck, box) |
+| Gate off (bind to whatever CHARITH last looked at) | 705 | **0.64** | 4 |
+| `gate_joint` off | 350 | 0.64 | 3 |
+| `gate_dominance` off | 348 | 0.98 | 3 |
+| `gate_contingent` off | 252 | 0.99 | 3 |
+| Replay of the live caregiver's turns, blind to this CHARITH | 122 | 0.96 | 3 |
+| `word_learning` off | 0 | – | 0 |
+
+**Purity** is, for each true object word as CHARITH would hear it, the share of its gated
+experience that was the right shape, averaged over the words bound at least 3 times. At support
+1.0 the full gate gives 0.99 and gate off 0.93.
+
+Grounded words found, decoded by the evaluator: `ball` → sphere, `duck` → duck, `box` → box, and
+`cu`/`p` → cylinder and `blo` → cube. Those last three are fragments of "cup" and "block", because
+Stage A over-splits.
+
+## What this shows, and what it doesn't
+
+* **The gate matters (milestone 3's ablation).** Without it, purity falls from 0.99 to 0.64 at
+  low support. **Joint attention** is the condition that does the work.
+* **Dominance and contingency don't earn their place yet.** They change what gets bound, but
+  barely change purity.
+* **The replay control** gets half the bindings and slightly lower purity. A sharper live-versus-
+  replay test is needed.
+* **The comprehension test is too easy, and it's confounded.** Each toy in this nursery has its
+  own colour, so colour and shape always go together. The looking-while-listening pick is
+  near-perfect in every condition, and colour words are never segmented on their own ("redball").
+  A nursery with mixed colours (red and blue balls, red cups) is needed to separate colour words
+  from shape words, and later to test the shape bias.
+* All of this uses the scripted caregiver, and live qwen3:14b runs are still to come.
+* None of these numbers were declared in advance. They are a first look, not a test.
+
+## Running it
+
+```bash
+python scripts/stageB_run.py --sessions 4 --steps 300 --support 0.3 --ablations --replay-control
+python scripts/stageB_run.py --caregiver ollama --model qwen3:14b --sessions 4 --steps 100 --first-seed 31
+```

@@ -121,6 +121,8 @@ def run_session(cfg: dict, seed: int, out_dir: str | Path | None = None,
             else:
                 ct = CaregiverTurn(None, None, None, "none")
             act = ct.action if flags["caregiver_actions"] else None
+            visible_gaze = ct.attending_to if ct.attending_to in world.objects else None
+            world.caregiver_gaze = visible_gaze if flags["infant_sees_caregiver_gaze"] else None
             ev_cg, act_err = world.apply_caregiver(act) if caregiver is not None else ([], None)
 
             # Measures (diagnostics for later stages; nothing here trains anything).

@@ -132,6 +132,87 @@ Observed on the held-out speech but not declared, so these are leads, not findin
 * "look" was still split as "lo ok" everywhere.
 * The held-out speech was harder than seeds 1 to 5: 0.447 against 0.538 with the same settings.
 
+## Declared before test 2: syllable-like units (2026-12-17, Charith chose this route)
+
+Written and committed before running the change on any corpus. The unit tests use a small
+scripted corpus only to check that the code runs; no scores from them were read.
+
+* **Change:** `params.units` becomes `syllables`. CHARITH's ear groups the letter stream into
+  syllable-like units (`language/units.py`: vowel-letter nuclei stand in for sonority peaks, and
+  consonants are split between them with no word knowledge). Everything else stays at the
+  current defaults, including `require_agreement: true` and `utterance_edges: false`.
+* **Held-out speech:** new qwen3:14b nursery sessions, seeds 11 to 15, 100 turns each, at main
+  79dbeb8. They have not been run before.
+* **Primary test:** on that speech, boundary F1 (scored on letter positions, as before) must be
+  at least 0.03 higher with syllables than with letters.
+* **Non-regression check:** on the scripted corpus (seeds 1 to 8, 300 turns), boundary F1 with
+  syllables must not fall by more than 0.03 from 0.667.
+* **Both must hold for the change to be adopted.** Otherwise `units` stays `letters`.
+* **Also reported, not used to decide:** token F1, the ceiling (the share of true boundaries on
+  a syllable edge), the ablations, function-word P@10, and whether `known_words` fires.
+
+## Verdict on test 2: rejected, `units` stays `letters`
+
+| Corpus | Letters F1 | Syllables F1 | Syllable ceiling |
+|---|---|---|---|
+| Scripted (seeds 1 to 8) | 0.667 | **0.069** | 0.55 |
+| Held-out qwen3:14b, seeds 11 to 15 (fresh, at 685a533, clean tree) | 0.590 | **0.032** | 0.58 |
+
+Both declared tests fail by a wide margin. With syllables the learner almost stops cutting
+(recall 0.02 to 0.04) and stores whole utterances as words ("lookattheblock"). Two causes are
+visible, though neither was tested on its own:
+
+* **The front end:** only 55 to 58% of true word boundaries fall on a syllable edge. Spelling is a
+  poor stand-in for sonority (silent e; "th" split across syllables; "look at" becomes "loo kat").
+* **The scorer:** utterances shrink to 3 to 5 units, so most gaps sit at an utterance edge, where
+  the entropy-rise score has no neighbour to compare with. A larger unit alphabet also makes each
+  context rarer. Loosening the rules helps here (backward cue off: 0.35).
+
+So the syllable idea itself is not refuted; this front end and this scorer together fail. Any
+retry needs a new declared test.
+
+On this fresh speech, letters again did best with the backward cue off (0.673 against 0.590). That
+makes three LLM corpora out of three, but it was not declared, and it hurt on the scripted corpus
+(0.55).
+
+## Declared before test 3: drop the backward cue (2026-12-17, Charith chose this route)
+
+Written and committed before the run. The lead came from undeclared ablations on seeds 1 to 15,
+so the test uses speech none of those runs saw.
+
+* **Change:** `flags.cue_backward` becomes `false`, with `units: letters` and every other
+  setting at its default. With one cue left, `require_agreement` has no effect.
+* **Held-out speech:** new qwen3:14b nursery sessions, seeds 16 to 20, 100 turns each, at main
+  79dbeb8. They have not been run before.
+* **Decision rule:** adopt the change if boundary F1 on that speech is at least 0.03 higher than
+  with the current defaults. Otherwise keep the backward cue.
+* **Scripted corpus:** reported, but not a veto. Charith chose LLM speech as the bar, because the
+  scripted parent's templated speech is artificial. Its last result was 0.667 with the backward
+  cue and 0.55 without.
+* **Also reported:** token F1, precision and recall, the curve, the ablations, and function-word
+  P@10.
+
+## Verdict on test 3: adopted, and `cue_backward` is now off by default
+
+The test used fresh qwen3:14b seeds 16 to 20 (500 utterances), run at e2c0b43 with a clean tree.
+
+| | Boundary P | Boundary R | Boundary F1 | Token F1 | FW P@10 |
+|---|---|---|---|---|---|
+| Old default | 0.54 | 0.62 | 0.580 | 0.332 | 0.3 |
+| Backward cue off | 0.55 | 0.88 | **0.677** | **0.412** | 0.4 |
+
+* The change won by +0.097, against the +0.03 needed, and was ahead in all 5 blocks (final block
+  0.701 against 0.592).
+* It also won on every earlier LLM corpus: 0.538 to 0.653, 0.447 to 0.605, and 0.590 to 0.673.
+* **Cost:** it over-splits. Recall rose but precision did not, and the learned word list got less
+  precise (0.36 to 0.29): "you ha ve the blo ck", "you dro pped".
+* "the" and "you" now rank first and second as function words.
+* **Scripted corpus** (reported, not a veto): F1 0.667 to 0.55.
+
+Undeclared leads for later tests: `utterance_edges` on now adds a little (0.685 held-out, 0.574
+scripted). `known_words` and `fw_context_diversity` still do almost nothing on LLM speech. The
+forward cue now carries everything (off: 0.03).
+
 ## Running it
 
 ```bash

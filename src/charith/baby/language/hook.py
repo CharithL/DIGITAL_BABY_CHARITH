@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .sequence import SequenceLearner, letters
+from .units import to_units
 
 
 class HearingLearner:
@@ -14,4 +15,4 @@ class HearingLearner:
 
     def observe(self, t: int, percept: list[dict], heard: str, own: dict) -> None:
         if heard:
-            self.learner.learn(letters(heard))
+            self.learner.learn(to_units(letters(heard), self.learner.p.get("units", "letters")))

@@ -1,12 +1,14 @@
 # Stage A sequence learner. Overrides may only change keys that exist.
 flags:
   cue_forward: true            # forward branching entropy (rises at word ends)
-  cue_backward: true           # backward branching entropy (rises at word starts)
+  cue_backward: false          # backward branching entropy (rises at word starts); off since test 3
+                               # (declared, docs/stageA.md): held-out LLM speech F1 0.580 -> 0.677
   utterance_edges: false       # pauses enter the counts as an edge symbol; off by default: it lowered
                                # boundary F1 0.667 -> 0.613 on the scripted corpus (docs/stageA.md)
   known_words: true            # known lexicon chunks pull boundaries to their edges
   fw_context_diversity: true   # function-word ranking uses neighbour diversity, not frequency alone
 params:
+  units: letters               # letters | syllables (the ear's syllable stand-in, language/units.py)
   max_order: 3                 # context lengths 1..max_order units
   min_count: 2                 # a context needs this many sightings before its entropy counts
   threshold: 0.0               # a gap is cut where its score is a local peak above this

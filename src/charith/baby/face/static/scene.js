@@ -4,8 +4,8 @@ import {Baby} from "./baby.js";
 import {room, toy} from "./room.js";
 import {vec, ease, clamp, mesh, group} from "./meshes.js";
 
-const cell = .115;
-const carry = vec(0,.122,.126);
+const cell = .111;
+const carry = vec(0,.148,.18);
 
 export function syllables(text, inventory) {
   const units = [...inventory].filter(Boolean).sort((a,b) => b.length-a.length);
@@ -53,8 +53,8 @@ function positions(snapshot, seat, toys) {
       if (o.on) dest.y += radius + toys.get(parent.id).userData.radius;
     } else {
       const [x,y] = o.place;
-      dest = vec((x-seat[0])*cell,radius,(seat[1]-y)*cell);
-      if (x === seat[0] && y === seat[1]) dest.z += .055;
+      dest = vec((x-seat[0])*cell,radius,(.114+(seat[1]-y)*.065));
+      if (x === seat[0] && y === seat[1]) dest.z = .250;
       // Fan out co-located objects within the same cell so they remain selectable.
       const ids = shared.get(o.place.join());
       if (ids.length > 1) dest.x += .093 * (ids.indexOf(o.id)/(ids.length-1)-.5);
@@ -67,7 +67,7 @@ function positions(snapshot, seat, toys) {
 }
 
 function indicators(scene) {
-  const ring = mesh(scene,new T.RingGeometry(.054,.061,64),
+  const ring = mesh(scene,new T.RingGeometry(.05,.053,64),
     new T.MeshBasicMaterial({transparent:true,opacity:.9,depthWrite:false,color:0xffffff}));
   ring.rotation.x = -Math.PI/2;
   const pointer = group(scene);
@@ -79,32 +79,32 @@ function indicators(scene) {
 }
 
 export class NurseryView {
-  constructor(canvas, config, select) {
+  constructor(canvas, config, select, model) {
     this.config = config;
     this.scene = new T.Scene();
-    this.camera = new T.PerspectiveCamera(35,1,.01,6);
-    this.camera.position.set(0,.398,1.075);
+    this.camera = new T.PerspectiveCamera(35,1,.01,30);
+    this.camera.position.set(0,.205,1.34);
     this.renderer = new T.WebGLRenderer({canvas, antialias:true, alpha:false});
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = T.PCFShadowMap;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio,1.8));
     this.controls = new OrbitControls(this.camera,canvas);
-    this.controls.target.set(0,.198,.19);
-    Object.assign(this.controls, {enablePan:false,enableZoom:false,minAzimuthAngle:-.32,
-      maxAzimuthAngle:.32,minPolarAngle:1.18,maxPolarAngle:1.45,enableDamping:true});
+    this.controls.target.set(0,.221,.075);
+    Object.assign(this.controls, {enablePan:false,enableZoom:false,minAzimuthAngle:-.105,
+      maxAzimuthAngle:.105,minPolarAngle:1.515,maxPolarAngle:1.635,enableDamping:true});
     this.controls.update();
     this.controls.saveState();
     const resize = () => {
       const w = canvas.clientWidth, h = canvas.clientHeight;
       this.camera.aspect = w/h;
-      this.camera.fov = 2*Math.atan(Math.max(.339,.485/this.camera.aspect))*180/Math.PI;
+      this.camera.fov = 2*Math.atan(Math.max(512/2350,.297/this.camera.aspect))*180/Math.PI;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w,h,false);
     };
     new ResizeObserver(resize).observe(canvas);
     resize();
-    room(this.scene,config.world,cell);
-    this.baby = new Baby(this.scene);
+    room(this.scene,model);
+    this.baby = new Baby(model);
     this.toys = new Map(config.objects.map(o => [o.id,toy(this.scene,o)]));
     this.mark = indicators(this.scene);
     this.motions = [];
@@ -198,7 +198,7 @@ export class NurseryView {
         const seat = this.config.world.seat;
         if (action.atom === "GRASP") motion.via = carry;
         else if (action.to) motion.via = vec((action.to[0]-seat[0])*cell,
-          obj.userData.radius,(seat[1]-action.to[1])*cell + (release ? .055 : 0));
+          obj.userData.radius,release ? .250 : .114+(seat[1]-action.to[1])*.065);
         else if (action.in) motion.via = this.toys.get(action.in).position.clone();
         else if (action.atom === "SHAKE") motion.delay = .5;
         if (motion.via) motion.duration *= .58;
@@ -227,12 +227,12 @@ export class NurseryView {
     }
     for (const obj of this.toys.values()) {
       const height = obj.position.y - obj.userData.radius;
-      obj.contact.position.set(obj.position.x,.001,obj.position.z);
+      obj.contact.position.set(obj.position.x,.004,obj.position.z);
       obj.contact.visible = obj.visible;
-      obj.contact.material.opacity = .36 * clamp(1-height*9,.16,1);
+      obj.contact.material.opacity = .56 * clamp(1-height*9,.16,1);
       obj.traverse(child => {
         if (child.material?.emissive) {
-          child.material.emissive.setHex(this.joint && obj===this.attended ? 0x50330c : 0);
+          child.material.emissive.setHex(this.joint && obj===this.attended ? 0x130900 : 0);
         }
       });
     }
@@ -251,7 +251,7 @@ export class NurseryView {
       ring.visible = !!this.attended?.visible;
       if (ring.visible) {
         ring.position.copy(this.attended.position);
-        ring.position.y -= this.attended.userData.radius - .002;
+        ring.position.y -= this.attended.userData.radius - .004;
         ring.scale.setScalar(this.attended.userData.shape==="box" ? 1.65 : 1);
         ring.material.color.setHex(this.joint ? 0xffe462 : 0xffffff);
       }

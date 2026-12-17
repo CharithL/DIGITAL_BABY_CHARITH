@@ -1,7 +1,7 @@
 import * as T from "three";
 import {group, mesh, oval, box, line, material, shadow} from "./meshes.js";
 
-const colours = {red:0xe94436, blue:0x3d94df, yellow:0xffbd16, green:0x58b780, brown:0xb26c42};
+const colours = {red:0xba1e33, blue:0x658fa8, yellow:0xffc736, green:0x98a264, brown:0xd19b63};
 const cream = 0xffedc9;
 
 function rim(parent, surface, y, radius, thickness) {
@@ -32,7 +32,7 @@ function duck(g, mat) {
     oval(g,0xffffff,-.033,.021,side*.023+.004,.0015);
     oval(g,0xffa40e,.009,-.014,side*.027,.022,.013,.008).rotation.z=.25;
   }
-  g.rotation.y=.65;
+  g.rotation.y=2.55;
 }
 
 function crate(g, mat) {
@@ -40,8 +40,8 @@ function crate(g, mat) {
   for (const s of [-1,1]) {
     box(g,mat,s*.058,0,0,.011,.081,.109);
     box(g,mat,0,0,s*.050,.107,.081,.011);
-    box(g,0xd99860,s*.058,.038,0,.014,.009,.111);
-    box(g,0xd99860,0,.038,s*.050,.118,.009,.014);
+    box(g,0xdeb27f,s*.058,.038,0,.014,.009,.111);
+    box(g,0xdeb27f,0,.038,s*.050,.118,.009,.014);
     box(g,0x76462d,0,.016,s*.056,.045,.011,.003,.005);
   }
 }
@@ -66,7 +66,7 @@ export function toy(scene, data) {
     default:
       oval(g,mat,0,0,0,.045);
       radius = .045;
-      for (const sign of [-1,1]) rim(g,0xff9d75,sign*.015,.042,.0016);
+      for (const sign of [-1,1]) rim(g,0xffedda,sign*.015,.042,.0027);
       g.rotation.z = -.36;
   }
   root.userData = {...data, radius:radius*scale};
@@ -75,88 +75,37 @@ export function toy(scene, data) {
   return root;
 }
 
-function star(parent, x, y, z, color, size) {
-  const shape = new T.Shape();
-  for (let i=0;i<10;i++) {
-    const r = size*(i%2 ? .53 : 1), a=i*Math.PI/5;
-    const p = [r*Math.sin(a),r*Math.cos(a)];
-    if (i) shape.lineTo(...p);
-    else shape.moveTo(...p);
-  }
-  shape.closePath();
-  return mesh(parent,new T.ExtrudeGeometry(shape,{depth:.004, bevelSize:.004,bevelThickness:.004,
-    bevelSegments:5}),color,x,y,z);
-}
 
-// Quiet, non-interactive scenery is behind the edge of the simulation grid.
-function backdrop(scene) {
-  box(scene,0xffe4c7,0,.5,-.58,3,1.3,.04);
-  box(scene,0xfff2d9,0,.035,-.54,3,.085,.035);
-  box(scene,0xe7be93,0,-.036,0,4,.038,3);
-  for (let i=-5;i<=5;i++) {
-    box(scene,0xdbaf86,i*.22,-.017,0,.002,.001,2);
+export function room(scene,model) {
+  scene.background=new T.Color(0xe7d9bf);
+  scene.add(model);
+  const fill=new T.HemisphereLight(0xfffcfa,0xfff0e2,2.03);
+  const light=new T.DirectionalLight(0xfff4e8,1.73);
+  light.position.set(-.59,.91,.51);
+  light.castShadow=true;
+  Object.assign(light.shadow.camera,{left:-.57,right:.57,top:.61,bottom:-.45,near:.01,far:2.28});
+  light.shadow.mapSize.set(1024,1024);
+  light.shadow.normalBias=.0009;
+  light.shadow.bias=-.00024;
+  light.shadow.radius=3.7;
+  scene.add(fill,light);
+  model.traverse(obj=>{
+    if (!obj.isMesh) return;
+    const room = obj.name==="Wall_and_furniture" || obj.name==="Quilt_and_oak";
+    obj.castShadow=!room;
+    obj.receiveShadow=obj.name==="Quilt_and_oak";
+    const m=obj.material;
+    if (m.map && !m.userData.balanced) {
+      m.userData.balanced=true;
+      m.map.anisotropy=4;
+      m.emissiveMap=m.map;
+      m.emissive.setScalar(room ? .72 : .63);
+      m.color.setScalar(room ? .264 : .355);
+    }
+  });
+  shadow(scene,0,.0038,.085,.51,.465,.58);
+  for(const side of [-1,1]) {
+    shadow(scene,.11*side,.004,.121,.168,.163,.48);
+    shadow(scene,.046*side,.004,.187,.12,.174,.55);
   }
-  // Window and gently pleated curtains.
-  const window = group(scene,-.69,.38,-.5);
-  box(window,new T.MeshBasicMaterial({color:0xfff9df}),0,0,0,.59,.51,.036);
-  for (const x of [-.29,0,.29]) box(window,cream,x,0,.024,.024,.52,.034);
-  box(window,cream,0,0,.024,.58,.019,.034);
-  box(window,cream,0,-.25,.03,.65,.034,.105);
-  for (let i=0;i<5;i++) {
-    oval(window,i%2 ? 0xf8c38c : 0xf7cb9f,.27+i*.023,.09,.075,.024,.43,.025);
-  }
-  const picture = group(scene,.485,.343,-.52);
-  picture.rotation.z = -.045;
-  box(picture,0xc2895a,0,0,0,.301,.308,.035,.013);
-  box(picture,0xfff2d9,0,0,.019,.275,.282,.009);
-  for (const [i,c] of [0xd87a55,0xf2b752,0x8eb8a4].entries()) {
-    mesh(picture,new T.TorusGeometry(.096-i*.024,.009,12,40,Math.PI), c,0,-.042,.028);
-  }
-  for (const side of [-1,1]) {
-    oval(picture,0xfff8ed,side*.072,-.052,.034,.041,.019,.011);
-    oval(picture,0xfff8ed,side*.081,-.037,.034,.022,.021,.011);
-  }
-  for (const [x,y,s,c] of [[-.218,.359,.044,0xf6b645],[.214,.414,.037,0xe89060],[.262,.265,.023,0xe9b550]]) {
-    line(scene,0xe1bda0,.0016,[[x,.68,-.42],[x,y,-.42]]);
-    star(scene,x,y,-.418,c,s).rotation.z = x;
-  }
-  // Low wooden ledge and a pastel stacking toy, outside the play mat.
-  box(scene,0xe1ae7d,.68,.043,-.35,.69,.121,.24,.018);
-  for (let i=0;i<4;i++) {
-    const color = [0x90c1b4,0xf3a780,0xffcc66,0xcc8978][i];
-    oval(scene,color,.534,.12+i*.035,-.34,.085-i*.014,.023,.085-i*.014);
-  }
-  oval(scene,cream,.534,.26,-.34,.029);
-  shadow(scene,.534,.104,-.34,.245,.19);
-  shadow(scene,.63,-.016,-.35,.9,.33);
-}
-
-export function room(scene, world, cell) {
-  scene.background = new T.Color(0xffead1);
-  const ambient = new T.HemisphereLight(0xfffafd,0xffe0df,2.04);
-  const key = new T.DirectionalLight(0xfff6e8,1.68);
-  key.position.set(-.52,1,.55);
-  key.castShadow = true;
-  Object.assign(key.shadow.camera,{left:-.65,right:.65,top:.65,bottom:-.65,near:.1,far:2.7});
-  key.shadow.mapSize.set(768,768);
-  key.shadow.normalBias = .001;
-  key.shadow.bias = -.00025;
-  key.shadow.radius = 3.5;
-  scene.add(key,ambient);
-  const background = group(scene);
-  backdrop(background);
-  background.traverse(o => { o.castShadow = false; o.receiveShadow = false; });
-  const w = world.width*cell, d = world.height*cell;
-  const mat = group(scene,((world.width-1)/2-world.seat[0])*cell,0,
-                    (world.seat[1]-(world.height-1)/2)*cell);
-  box(mat,0x75aaa3,0,-.015,0,w+.049,.028,d+.049,.014);
-  box(mat,0xbde0ce,0,-.009,0,w+.024,.018,d+.024,.009);
-  const edge = material(0x9ecabf);
-  for (let x=1;x<world.width;x++) {
-    box(mat,edge,x*cell-w/2,0,0,.0018,.0005,d+.014);
-  }
-  for (let y=1;y<world.height;y++) {
-    box(mat,edge,0,0,y*cell-d/2,w+.014,.0005,.0018);
-  }
-  shadow(scene,0,.001,0,.49,.32);
 }

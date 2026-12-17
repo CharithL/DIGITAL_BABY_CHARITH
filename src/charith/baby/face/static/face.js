@@ -1,3 +1,4 @@
+import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {NurseryView} from "./scene.js";
 
 const $ = id => document.getElementById(id);
@@ -35,6 +36,13 @@ const actionButtons = [...document.querySelectorAll("[data-action]")];
 const hint = $("hint").textContent;
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const synth = window.speechSynthesis;
+const loader = new GLTFLoader();
+const model = await loader.loadAsync("/static/charith.glb", event=>{
+  if (event.total) $("loading").textContent = "Loading CHARITH · "+Math.round(100*event.loaded/event.total)+"%";
+}).catch(error=>{
+  $("loading").textContent = "Couldn’t load the nursery. Check your connection and reload.";
+  throw error;
+});
 const events = new EventSource("/events");
 let view, config, last, mic, toastTimer, speechTimer, flashTimer;
 let selected = "baby", pending = null, paused = false, finished = false, connected = false, sound;
@@ -281,7 +289,7 @@ events.addEventListener("hello", e => {
   config = JSON.parse(e.data);
   connected = true;
   if (!view) {
-    view = new NurseryView($("view"), config,select);
+    view = new NurseryView($("view"), config,select,model.scene);
     $("loading").hidden = true;
     toggleSound(config.babble_sound || !human());
     $("selected").replaceChildren(...["baby",...config.objects.map(o=>o.id)].map(id => {

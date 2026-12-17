@@ -99,6 +99,25 @@ not responding to CHARITH). Not declared in advance.
   the noun list again; no colour word was segmented or bound. Colour comprehension 3/5 comes
   through the nouns. The mixed-colour nursery is needed for a live colour test.
 
+## Live colour test (qwen3:14b, mixed-colour nursery, seeds 41 to 44, at 04f6dad)
+
+| | Bindings | Shape purity | Colour words known | Comprehension shape | Comprehension colour |
+|---|---|---|---|---|---|
+| Live caregiver | 140 | .957 | 0 | 4/5 | 4/5 |
+| Replay control | 76 | .975 | 0 | 4/5 | 4/5 |
+
+* The caregiver said a colour word in 85 of 600 utterances (blue 31, red 29, green 15,
+  yellow 9, brown 1), and colour is no longer tied to shape here.
+* **The gate binds colour correctly, but only to fragments.** Stage A cuts "red ball" as
+  "re dba ll" and "blue block" as "b lueb ...", so colour meaning lands on pieces that straddle
+  two words ("ueb", "bl", "blu" → blue; "dba", "ll" → red). No colour word entered the lexicon
+  whole (n = 0 for all five). Colour comprehension 4/5 comes from these fragments; brown, said
+  once, is the miss.
+* Live again equals replay in quality, with 1.8 times the bindings.
+* **The bottleneck is now Stage A segmentation**, not the gate. Likely helps: the onset and
+  silent-e syllable fixes, and a caregiver who sometimes says a word on its own ("blue!"), which
+  infant-directed speech does and which would give `known_words` something to use.
+
 ## Running it
 
 ```bash

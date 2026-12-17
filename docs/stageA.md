@@ -192,6 +192,27 @@ so the test uses speech none of those runs saw.
 * **Also reported:** token F1, precision and recall, the curve, the ablations, and function-word
   P@10.
 
+## Verdict on test 3: adopted, and `cue_backward` is now off by default
+
+The test used fresh qwen3:14b seeds 16 to 20 (500 utterances), run at e2c0b43 with a clean tree.
+
+| | Boundary P | Boundary R | Boundary F1 | Token F1 | FW P@10 |
+|---|---|---|---|---|---|
+| Old default | 0.54 | 0.62 | 0.580 | 0.332 | 0.3 |
+| Backward cue off | 0.55 | 0.88 | **0.677** | **0.412** | 0.4 |
+
+* The change won by +0.097, against the +0.03 needed, and was ahead in all 5 blocks (final block
+  0.701 against 0.592).
+* It also won on every earlier LLM corpus: 0.538 to 0.653, 0.447 to 0.605, and 0.590 to 0.673.
+* **Cost:** it over-splits. Recall rose but precision did not, and the learned word list got less
+  precise (0.36 to 0.29): "you ha ve the blo ck", "you dro pped".
+* "the" and "you" now rank first and second as function words.
+* **Scripted corpus** (reported, not a veto): F1 0.667 to 0.55.
+
+Undeclared leads for later tests: `utterance_edges` on now adds a little (0.685 held-out, 0.574
+scripted). `known_words` and `fw_context_diversity` still do almost nothing on LLM speech. The
+forward cue now carries everything (off: 0.03).
+
 ## Running it
 
 ```bash

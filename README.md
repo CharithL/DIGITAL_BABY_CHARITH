@@ -1,5 +1,7 @@
 # CHARITH digital baby: Stage 0, the womb
 
+> **17 Dec 2026: the "blank at birth" nursery path is closed.** See [docs/PATHWAY_CLOSED_blank_at_birth.md](docs/PATHWAY_CLOSED_blank_at_birth.md).
+
 A simulated fetus in a womb. It has a flat body with four two-joint limbs, 48 touch receptors and 16
 proprioceptive channels, and it moves on its own: twitches in active sleep and slower general
 movements. The womb around it tightens with age and moves with breathing, the mother's walking and
